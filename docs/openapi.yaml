@@ -1,0 +1,2176 @@
+openapi: 3.1.0
+info:
+  title: snsg API
+  version: v1
+servers:
+- url: http://localhost
+  description: Generated server url
+security:
+- bearerAuth: []
+tags:
+- name: 인증
+  description: "소셜 로그인, 가입, 토큰 재발급"
+paths:
+  /api/v1/users/me/profile-image:
+    post:
+      tags:
+      - 사용자
+      summary: 프로필 사진 업로드
+      description: |-
+        프로필 수정 화면(MY-02)에서 사진을 고르면 부른다. multipart 파트 이름은 image다.
+        저장만 하고 프로필에는 반영하지 않는다. 돌려받은 경로를 프로필 수정 요청(PATCH /api/v1/users/me)의 profileImageUrl에 넣어 저장해야 반영된다.
+        5MB 이하의 JPG·PNG만 받는다. 형식은 파일 내용으로 판별하므로 확장자를 바꿔 올려도 거부된다. 깨진 파일도 거부된다.
+        위치·기기 정보 등 메타데이터는 저장 전에 지운다. JPG는 회전 정보(Orientation 2~8)만 다시 넣고, PNG는 회전 정보를 남기지 않는다.
+        다시 보내면 새 파일로 저장되고 다른 경로를 돌려준다. 마지막에 받은 경로만 프로필 수정에 넣으면 된다.
+      operationId: uploadProfileImage
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                image:
+                  type: string
+                  format: binary
+              required:
+              - image
+      responses:
+        "200":
+          description: 저장 완료. data.profileImageUrl을 프로필 수정 요청에 넣는다
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseProfileImageResponse"
+        "400":
+          description: "INVALID_PROFILE_IMAGE: JPG·PNG가 아니거나 비어 있거나 깨진 파일이다. 다른 사진\
+            을 고르게 한다"
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseProfileImageResponse"
+        "401":
+          description: "UNAUTHENTICATED: 토큰이 없거나 만료·무효. 재발급 후 다시 부르거나 로그인 화면으로 간다"
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseProfileImageResponse"
+        "500":
+          description: "PROFILE_IMAGE_STORE_FAILED: 서버가 사진을 저장하지 못했다. 잠시 후 다시 시도하게\
+            \ 한다"
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseProfileImageResponse"
+  /api/v1/schedules:
+    get:
+      tags:
+      - 일정
+      summary: 모집 중 일정 목록
+      description: |-
+        참여할 수 있는 일정을 카드로 보여준다. 목록 화면의 모집 중 탭에 들어올 때, 필터(활동·지역·날짜)를 바꿀 때,
+        끝까지 스크롤해 다음 페이지가 필요할 때 부른다. 토큰 없이 부를 수 있고, 토큰을 보내도 응답은 같다.
+        홈의 "새로 열린 일정"(sort=LATEST)·"곧 마감돼요"(sort=CLOSING_SOON) 칸과 각 전체보기도 이 API를 부른다.
+        취소되지 않았고 시작 전인 일정이 모두 온다. 정원이 찬 일정도 displayStatus = RECRUITMENT_CLOSED(모집 마감)로 함께 온다.
+        단 sort=CLOSING_SOON은 시작 날짜(한국 날짜)가 오늘·내일·모레(D-2까지)인 일정만 오고, 정원이 찬 일정은 오지 않는다.
+        정렬은 sort로 고른다. START_AT(기본)은 시작 일시가 빠른 순(같으면 id 순), LATEST는 개설 일시가 늦은 순(같으면 id 역순),
+        CLOSING_SOON은 남은 자리가 적은 순 → 시작 일시가 빠른 순 → id 순이다. 필터(활동·지역·날짜)는 세 정렬 모두에 함께 걸린다.
+        한 번에 size개(기본 20, 최대 50)를 주고, 더 있으면 nextCursor를 준다.
+        다음 페이지는 같은 필터·sort에 cursor = nextCursor를 붙여 부른다. 필터나 sort를 바꾸면 cursor 없이 처음부터 부른다.
+        CLOSING_SOON은 남은 자리(바뀌는 값)로 정렬해, 페이지를 넘기는 사이 참여·참여 취소가 생기면 일정이 겹치거나 빠질 수 있다.
+        맞는 일정이 없으면 items는 빈 배열이고 nextCursor는 null이다.
+        조회만 하므로 같은 요청을 몇 번 다시 보내도 된다.
+        날짜와 커서가 둘 다 틀리면 INVALID_DATE_FILTER가 온다.
+      operationId: listRecruiting
+      parameters:
+      - name: categoryIds
+        in: query
+        description: |-
+          활동 ID. 활동 목록 API의 id. 여러 개면 categoryIds=a&categoryIds=b처럼 반복해 보내고, 그중 하나에 맞으면 온다.
+          생략하면 모든 활동이다. 모르는 ID만 보내면 빈 결과다. 빈 값으로 보내지 않는다(맞는 일정이 없어 빈 결과가 된다).
+          중복을 빼고 최대 20개. 넘으면 400 INVALID_REQUEST
+        required: false
+        schema:
+          type: array
+          items:
+            type: string
+            format: uuid
+        example: 01a19cc6-3d80-7000-8000-000000000001
+      - name: regionCodes
+        in: query
+        description: |-
+          지역 코드. 지역 목록 API의 code. 여러 개면 regionCodes=11440&regionCodes=11410처럼 반복해 보내고, 그중 하나에 맞으면 온다.
+          활동과 함께 보내면 둘 다 맞는 일정만 온다. 생략하면 모든 지역이다. 모르는 코드만 보내면 빈 결과다.
+          빈 값으로 보내지 않는다(맞는 일정이 없어 빈 결과가 된다). 중복을 빼고 최대 20개. 넘으면 400 INVALID_REQUEST
+        required: false
+        schema:
+          type: array
+          items:
+            type: string
+        example: 11440
+      - name: startDate
+        in: query
+        description: |-
+          시작 날짜 범위의 첫날. yyyy-MM-dd(한국 날짜). 그날 00:00부터 포함한다.
+          endDate 없이 보내면 그날 하루다. 생략하면(endDate도 없으면) 날짜 제한이 없다. 지난 날짜도 오류가 아니다(빈 결과)
+        required: false
+        schema:
+          type: string
+          format: date
+        example: 2026-11-14
+      - name: endDate
+        in: query
+        description: |-
+          시작 날짜 범위의 마지막 날. yyyy-MM-dd(한국 날짜). 그날 23:59까지 포함한다.
+          startDate 없이 보내면 그날 하루다. startDate와 같으면 그날 하루, startDate보다 앞서면 400 INVALID_DATE_FILTER
+        required: false
+        schema:
+          type: string
+          format: date
+        example: 2026-11-15
+      - name: sort
+        in: query
+        description: |-
+          정렬. START_AT(기본)은 시작 일시가 빠른 순(같으면 id 순), LATEST(최근 열린 순)는 개설 일시가 늦은 순(같으면 id 역순),
+          CLOSING_SOON(마감 임박 순)은 시작 날짜가 오늘·내일·모레(한국 날짜, D-2까지)이고 정원이 차지 않은 일정만
+          남은 자리가 적은 순 → 시작 일시가 빠른 순 → id 순으로 준다. 필터와 함께 쓰면 둘 다 맞는 일정만 온다.
+          생략하거나 빈 값이면 START_AT이다. 대문자 그대로 보낸다. 그 밖의 값은 400 INVALID_REQUEST.
+          sort를 바꾸면 cursor 없이 처음부터 부른다. 다른 sort에서 받은 cursor는 400 INVALID_CURSOR
+        required: false
+        schema:
+          type: string
+          default: START_AT
+          enum:
+          - START_AT
+          - LATEST
+          - CLOSING_SOON
+        example: CLOSING_SOON
+      - name: cursor
+        in: query
+        description: 이전 응답의 nextCursor를 그대로 보낸다. 생략하면 첫 페이지다. 해석할 수 없거나 다른 sort에서
+          받은 cursor면 400 INVALID_CURSOR
+        required: false
+        schema:
+          type: string
+      - name: size
+        in: query
+        description: "한 페이지 개수. 생략하면 20, 50보다 크면 50, 1보다 작으면 1로 맞춘다"
+        required: false
+        schema:
+          type: integer
+          format: int32
+        example: 20
+      responses:
+        "200":
+          description: 일정 카드 한 페이지. nextCursor가 null이면 마지막 페이지다
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseScheduleCardPageResponse"
+        "400":
+          description: |-
+            INVALID_REQUEST: categoryIds가 UUID 형식이 아니거나, categoryIds·regionCodes가 중복을 빼고 20개를 넘거나, 날짜가 yyyy-MM-dd 형식이 아니거나 없는 날짜이거나, sort가 START_AT·LATEST·CLOSING_SOON이 아니거나, size가 숫자가 아니다. 정상 화면 흐름에서는 나지 않는다.
+            INVALID_DATE_FILTER: endDate가 startDate보다 앞선다. 날짜를 다시 고르게 한다.
+            INVALID_CURSOR: 해석할 수 없는 cursor(다른 sort에서 받은 cursor 포함). cursor 없이 처음부터 다시 부른다
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseScheduleCardPageResponse"
+      security: []
+    post:
+      tags:
+      - 일정
+      summary: 일정 개설
+      description: |-
+        일정을 연다. 일정 개설 화면의 [일정 열기]에서 부른다. 로그인이 필요하다.
+        개설자는 확정 참여자 1명으로 함께 들어가고, 일정은 모집 중 상태로 시작한다.
+        장소는 placeId만 보낸다. 서버가 장소의 이름·주소·좌표를 읽어 개설 시점 값으로 일정에 저장한다.
+        두 번 눌려 같은 요청이 두 번 와도 일정은 하나만 생긴다. 두 번째 요청은 409 SCHEDULE_TIME_CONFLICT다.
+        그래도 첫 응답을 받기 전까지 버튼을 막는다.
+      operationId: create
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateScheduleRequest"
+        required: true
+      responses:
+        "201":
+          description: 개설 완료. data.scheduleId가 만든 일정의 ID다. 내가 연 일정 목록(LIST-05)으로 이동하고
+            개설 완료 팝업을 띄운다
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseCreateScheduleResponse"
+        "400":
+          description: |-
+            INVALID_REQUEST: 필수값 누락, 활동명·설명 길이 위반(errors에 필드별 문구), 없는 durationType 값.
+            INVALID_CATEGORY: 없거나 숨긴 활동. 활동 목록을 다시 불러 고르게 한다.
+            INVALID_PLACE: 없거나 노출이 끝난 장소, 활동과 유형이 다른 장소. 장소를 다시 고르게 한다.
+            INVALID_START_AT: 30분 단위가 아니거나 지금 + 1시간보다 이르거나 오늘 + 30일보다 늦은 시작 일시. 시작 일시를 다시 고르게 한다.
+            INVALID_CAPACITY: 개설자 포함 4~24명 밖의 인원.
+            INVALID_TITLE·INVALID_DESCRIPTION: 서버의 안전망. 요청 검증을 통과한 값이면 나지 않는다
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseCreateScheduleResponse"
+        "401":
+          description: |-
+            UNAUTHENTICATED: 토큰이 없거나 만료·무효. 재발급 후 다시 부르거나 로그인 화면으로 간다.
+            USER_NOT_ACTIVE: 탈퇴한 사용자. 로그인 화면으로 간다
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseCreateScheduleResponse"
+        "409":
+          description: |-
+            SCHEDULE_TIME_CONFLICT: 내가 개설했거나 참여 확정한 예정 일정과 시작 시각이 12시간 미만으로 떨어진다.
+            정확히 12시간 차이는 허용한다. 시작 일시를 바꾸게 안내한다
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseCreateScheduleResponse"
+  /api/v1/schedules/{scheduleId}/participants:
+    get:
+      tags:
+      - 일정
+      summary: 참여자 명단
+      description: |-
+        일정의 확정 참여자(개설자 포함) 명단을 준다. 일정 상세 화면에서 참여자 명단을 펼칠 때 부른다. 로그인이 필요하다.
+        개설자와 확정 참여자만 볼 수 있다. 상세의 viewerRole이 HOST·PARTICIPANT일 때만 명단을 펼치게 하고, 그 밖(GUEST·NON_PARTICIPANT)은 부르지 않는다.
+        일정이 취소·완료·모집 마감이어도 개설자와 확정 참여자는 볼 수 있다.
+        data는 항목 배열이고 페이지가 없다(정원 안이라 최대 24명). 개설자가 항상 맨 앞이라 빈 배열은 오지 않는다.
+        정렬은 개설자 먼저, 그 뒤 참여 일시가 이른 순(같으면 참여 기록 순)이다. 참여를 취소한 사람은 오지 않고,
+        취소 후 다시 참여한 사람은 다시 참여한 시각 자리에 한 번만 온다.
+        탈퇴한 사람은 닉네임 "탈퇴한 사용자", 기본 이미지, ageGroup null, withdrawn = true로 온다.
+        여러 조건에 걸리면 SCHEDULE_NOT_FOUND → PARTICIPANT_LIST_FORBIDDEN 순서로 앞의 것이 온다.
+        조회만 하므로 같은 요청을 몇 번 다시 보내도 된다.
+      operationId: listParticipants
+      parameters:
+      - name: scheduleId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          description: 참여자 명단. 개설자가 맨 앞이고 그 뒤 참여 일시 순이다
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseListScheduleParticipant"
+        "400":
+          description: "INVALID_REQUEST: scheduleId가 UUID 형식이 아니다. 정상 화면 흐름에서는 나지\
+            \ 않는다"
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseListScheduleParticipant"
+        "401":
+          description: "UNAUTHENTICATED: 토큰이 없거나 만료·무효. 재발급 후 다시 부르거나 로그인 화면으로 간다"
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseListScheduleParticipant"
+        "403":
+          description: |-
+            PARTICIPANT_LIST_FORBIDDEN: 개설자도 확정 참여자도 아니다(참여한 적 없음, 참여를 취소함 포함).
+            정상 흐름에서는 상세의 viewerRole로 막으므로 나지 않는다. 났으면(그 사이 참여를 취소한 경우 등) 상세를 다시 불러 그린다
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseListScheduleParticipant"
+        "404":
+          description: |-
+            SCHEDULE_NOT_FOUND: 없거나 삭제된 일정. "찾을 수 없는 일정이에요." 토스트를 보여주고 목록 화면으로 간다.
+            없는 경로의 404(INVALID_REQUEST)와는 code로 구분한다
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseListScheduleParticipant"
+    post:
+      tags:
+      - 일정
+      summary: 참여
+      description: |-
+        일정에 멤버로 참여한다. 일정 상세 화면의 [참여하기]에서 부른다. 로그인이 필요하다. 요청 본문은 없다.
+        성공하면 200이고 data는 없다. 성공이든 실패든 일정 상세(GET /api/v1/schedules/{scheduleId})를 다시 불러 화면을 그린다.
+        마지막 자리가 차면 일정은 모집 마감이 된다. 마지막 자리에 동시에 둘이 들어오면 한 명만 성공하고 다른 한 명은 409 RECRUIT_CLOSED다.
+        참여를 취소한 뒤 다시 참여할 수 있다.
+        두 번 눌려 같은 요청이 두 번 와도 참여는 한 번이다. 두 번째 요청은 409 ALREADY_JOINED이고, 상태는 한 번 참여한 것과 같다.
+        여러 조건에 걸리면 USER_NOT_ACTIVE → SCHEDULE_NOT_FOUND → HOST_CANNOT_JOIN → ALREADY_JOINED → RECRUIT_CLOSED → SCHEDULE_TIME_CONFLICT 순서로 앞의 것이 온다.
+      operationId: join
+      parameters:
+      - name: scheduleId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          description: 참여 완료. data는 없다. 일정 상세를 다시 불러 그린다
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseVoid"
+        "400":
+          description: "INVALID_REQUEST: scheduleId가 UUID 형식이 아니다. 정상 화면 흐름에서는 나지\
+            \ 않는다"
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseVoid"
+        "401":
+          description: |-
+            UNAUTHENTICATED: 토큰이 없거나 만료·무효. 재발급 후 다시 부르거나 로그인 화면으로 간다.
+            USER_NOT_ACTIVE: 탈퇴한 사용자. 로그인 화면으로 간다
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseVoid"
+        "404":
+          description: |-
+            SCHEDULE_NOT_FOUND: 없거나 삭제된 일정. "찾을 수 없는 일정이에요"를 보여주고 이전 화면으로 간다.
+            없는 경로의 404(INVALID_REQUEST)와는 code로 구분한다
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseVoid"
+        "409":
+          description: |-
+            HOST_CANNOT_JOIN: 내가 연 일정이다. 상세를 다시 불러 그린다.
+            ALREADY_JOINED: 이미 참여 확정한 일정이다(두 번 눌렸을 때 포함). 상세를 다시 불러 그린다.
+            RECRUIT_CLOSED: 모집이 끝났다. 정원이 찼거나, 시작 시각이 됐거나, 취소·완료된 일정이다. 상세를 다시 불러 그린다.
+            SCHEDULE_TIME_CONFLICT: 내가 개설했거나 참여 확정한 예정 일정과 시작 시각이 12시간 미만으로 떨어진다. 정확히 12시간 차이는 허용한다. message를 보여준다
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseVoid"
+  /api/v1/schedules/{scheduleId}/cancellation:
+    post:
+      tags:
+      - 일정
+      summary: 일정 전체 취소
+      description: |-
+        개설자가 일정 전체를 취소한다. 일정 상세 화면(HOST)의 [일정 취소] → 사유 입력 팝업의 [확인]에서 부른다. 로그인이 필요하다.
+        상세의 availableActions에 CANCEL_SCHEDULE이 있을 때만 [일정 취소]를 활성으로 그린다. 시작 전까지만 취소할 수 있고, 정원이 차 모집 마감이어도 시작 전이면 취소할 수 있다.
+        성공하면 200이고 data는 없다. 성공이든 실패든 일정 상세(GET /api/v1/schedules/{scheduleId})를 다시 불러 화면을 그린다.
+        취소하면 상세의 displayStatus가 CANCELED가 되고 cancellation에 사유와 취소 일시가 온다. 참여자의 참여 기록은 그대로 남는다. 취소는 되돌릴 수 없다.
+        참여자에게 알림은 가지 않는다. 참여자는 상세나 참여한 일정 목록의 CANCELED(일정 취소됨)로 안다.
+        두 번 눌려 같은 요청이 두 번 와도 취소는 한 번이다. 두 번째 요청은 409 SCHEDULE_NOT_CANCELABLE이고, 첫 요청이 이미 성공한 것이다.
+        여러 조건에 걸리면 INVALID_REQUEST(요청 형식) → SCHEDULE_NOT_FOUND → NOT_HOST → SCHEDULE_NOT_CANCELABLE → INVALID_CANCEL_REASON 순서로 앞의 것이 온다.
+      operationId: cancel
+      parameters:
+      - name: scheduleId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CancelScheduleRequest"
+        required: true
+      responses:
+        "200":
+          description: 취소 완료. data는 없다. 일정 상세를 다시 불러 그린다
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseVoid"
+        "400":
+          description: |-
+            INVALID_REQUEST(필드 검증 실패): reason이 없거나 null이거나, 앞뒤 공백을 뺀 길이가 1~100자가 아니다.
+            errors에 field = reason과 문구가 온다. 팝업에 errors[0].message를 보여주고 사유를 다시 적게 한다.
+            INVALID_REQUEST(요청 형식 오류): 본문이 없거나 JSON이 깨졌거나 scheduleId가 UUID 형식이 아니다. errors는 없고 message만 온다.
+            정상 화면 흐름에서는 나지 않는다. 났으면 팝업에 message를 보여준다.
+            INVALID_CANCEL_REASON: 서버의 안전망. 요청 검증을 통과한 값이면 나지 않는다
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseVoid"
+        "401":
+          description: "UNAUTHENTICATED: 토큰이 없거나 만료·무효. 재발급 후 다시 부르거나 로그인 화면으로 간다"
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseVoid"
+        "403":
+          description: |-
+            NOT_HOST: 내가 연 일정이 아니다. 정상 흐름에서는 상세의 availableActions로 막으므로 나지 않는다.
+            났으면 message를 보여주고 상세를 다시 불러 그린다
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseVoid"
+        "404":
+          description: |-
+            SCHEDULE_NOT_FOUND: 없거나 삭제된 일정. "찾을 수 없는 일정이에요." 토스트를 보여주고 목록 화면으로 간다.
+            없는 경로의 404(INVALID_REQUEST)와는 code로 구분한다
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseVoid"
+        "409":
+          description: |-
+            SCHEDULE_NOT_CANCELABLE: 이미 취소됐거나(두 번 눌렸을 때 포함) 시작했거나 완료된 일정이다.
+            message를 보여주고 팝업을 닫은 뒤 상세를 다시 불러 그린다
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseVoid"
+  /api/v1/auth/tokens:
+    post:
+      tags:
+      - 인증
+      summary: access token 재발급
+      description: |-
+        refreshToken 쿠키로 새 access token을 발급한다. credentials를 포함해 호출한다.
+        로그인한 기기마다 세션이 따로 있다. 발급하면 같은 기기의 이전 refresh token은 무효가 되므로 동시에 여러 번 호출하지 않는다.
+        다른 기기의 세션에는 영향이 없다.
+        401 INVALID_REFRESH_TOKEN이면 로그인 화면으로 보낸다.
+      operationId: reissue
+      parameters:
+      - name: refreshToken
+        in: cookie
+        required: false
+        schema:
+          type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseTokenResponse"
+      security: []
+    delete:
+      tags:
+      - 인증
+      summary: 로그아웃
+      description: |-
+        refreshToken 쿠키가 가리키는 이 기기의 세션만 끝내고 쿠키를 만료시킨다. 다른 기기의 로그인은 유지된다.
+        access token 없이 부른다. access token이 만료됐어도 그대로 부르면 되고, 로그아웃 전에 재발급하지 않는다.
+        쿠키를 읽으므로 credentials를 반드시 포함해 호출한다.
+        쿠키가 없거나 이미 끝난 세션이어도 200이다. 다시 호출해도 안전하다.
+        이미 발급된 access token은 만료까지 유효하므로 클라이언트에서 버린다.
+      operationId: logout
+      parameters:
+      - name: refreshToken
+        in: cookie
+        required: false
+        schema:
+          type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseVoid"
+      security: []
+  /api/v1/auth/signup:
+    post:
+      tags:
+      - 인증
+      summary: 가입 완료
+      description: |-
+        프로필을 받아 가입을 마치고 access token을 돌려준다. signUpToken 쿠키가 필요하므로 credentials를 포함해 호출한다.
+        소셜 정보는 서버가 보관한 가입 세션에서 꺼낸다. 가입이 끝나면 signUpToken은 무효가 된다.
+        필드 형식이 틀리면 400 INVALID_REQUEST와 함께 errors에 틀린 필드와 문구가 담긴다.
+        가입일 기준 만 18세 미만이면 400 UNDERAGE, 닉네임이 이미 쓰이고 있으면(대소문자 무시) 409 DUPLICATED_NICKNAME이다.
+      operationId: signUp
+      parameters:
+      - name: signUpToken
+        in: cookie
+        required: false
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SignUpRequest"
+        required: true
+      responses:
+        "200":
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseTokenResponse"
+      security: []
+  /api/v1/auth/signup/profile-image:
+    post:
+      tags:
+      - 인증
+      summary: 프로필 사진 업로드
+      description: |-
+        가입 중에 프로필 사진을 바꿀 때 쓴다. 돌려받은 경로를 가입 요청의 profileImageUrl에 넣는다.
+        5MB 이하의 JPG·PNG만 받는다. 형식은 파일 내용으로 판별하므로 확장자를 바꿔 올려도 거부된다. 깨진 파일도 거부된다.
+        위치·기기 정보 등 메타데이터는 저장 전에 지운다. JPG는 회전 정보(Orientation 2~8)만 다시 넣고, PNG는 회전 정보를 남기지 않는다.
+      operationId: uploadProfileImage_1
+      parameters:
+      - name: signUpToken
+        in: cookie
+        required: false
+        schema:
+          type: string
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                image:
+                  type: string
+                  format: binary
+              required:
+              - image
+      responses:
+        "200":
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseProfileImageResponse"
+      security: []
+  /api/v1/users/me:
+    get:
+      tags:
+      - 사용자
+      summary: 내 프로필 조회
+      description: |-
+        로그인한 사용자의 프로필을 돌려준다. 내 정보 화면(MY-01)에 들어갈 때와 프로필 수정 화면(MY-02)을 열 때 부른다.
+        email은 등록하지 않았으면 빈 문자열이다(null이 아니다).
+        ageGroup은 오늘(한국 시간) 기준 만 나이로 계산한다. decade는 십의 자리 × 10이고,
+        phase는 EARLY 초반(일의 자리 0~3), MID 중반(4~6), LATE 후반(7~9)이다. 만 18·19세는 10대 후반(10, LATE)이다.
+        nicknameChangeableAt은 닉네임을 다시 바꿀 수 있는 시각이다. null이면 지금 바꿀 수 있다(바꾼 적이 없을 때 포함).
+        값이 있으면 프로필 수정 화면에서 닉네임 칸을 막고 그 날짜를 안내한다.
+        조회만 하므로 같은 요청을 몇 번 다시 보내도 된다.
+      operationId: getMyProfile
+      responses:
+        "200":
+          description: 내 프로필
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseMyProfileResponse"
+        "401":
+          description: "UNAUTHENTICATED: 토큰이 없거나 만료·무효. 재발급 후 다시 부르거나 로그인 화면으로 간다"
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseMyProfileResponse"
+        "404":
+          description: "USER_NOT_FOUND: 토큰의 사용자가 없거나 탈퇴했다. 로그인 화면으로 간다"
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseMyProfileResponse"
+    delete:
+      tags:
+      - 사용자
+      summary: 탈퇴
+      description: |-
+        사용자를 탈퇴시킨다. 회원 탈퇴 화면(MY-04)의 재확인 팝업에서 확인을 누르면 부른다.
+        먼저 탈퇴 가능 여부 API와 같은 기준으로 남은 일정을 확인하고, 탈퇴를 막는 일정이 있으면 409 WITHDRAWAL_BLOCKED로 아무것도 바꾸지 않는다.
+        계정은 삭제 표시되고, 이름·이메일·닉네임·생년월일·프로필 사진 원본은 90일 보관한 뒤 비식별한다.
+        탈퇴한 닉네임은 90일 동안 다른 사람이 쓸 수 없다.
+        카카오 연결도 끊어지므로 다시 로그인하면 동의 화면부터 시작한다.
+        되돌릴 수 없고, 다시 가입하면 이전 활동과 이어지지 않는 새 계정이 된다.
+        모든 기기의 refresh token이 무효가 되고, 성공 응답이 refreshToken 쿠키를 만료시킨다(Set-Cookie, Max-Age=0).
+        브라우저가 쿠키 만료를 적용하도록 credentials를 포함해 호출한다. 이미 발급된 access token은 클라이언트에서 버리고 로그인 전 화면으로 보낸다.
+        두 번 눌려 다시 보내면 두 번째 요청은 이미 탈퇴한 사용자라 404 USER_NOT_FOUND다. 탈퇴는 끝난 것이므로 성공과 같이 처리한다.
+      operationId: withdraw
+      responses:
+        "200":
+          description: 탈퇴 완료. refreshToken 쿠키를 만료시키는 Set-Cookie가 함께 나간다
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseVoid"
+        "401":
+          description: "UNAUTHENTICATED: 토큰이 없거나 만료·무효. 재발급 후 다시 부르거나 로그인 화면으로 간다"
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseVoid"
+        "404":
+          description: "USER_NOT_FOUND: 토큰의 사용자가 없거나 이미 탈퇴했고, 탈퇴를 막는 일정은 없다. 탈퇴가 끝\
+            난 것으로 보고 토큰을 버린 뒤 로그인 전 화면으로 보낸다"
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseVoid"
+        "409":
+          description: |-
+            WITHDRAWAL_BLOCKED: 확정 참여했거나 개설한 일정 중 취소되지 않았고 시작 후 24시간이 지나지 않은 것이 있다. 쿠키는 그대로다.
+            message(모든 일정 취소 혹은 진행 중 이후 24시간이 지나야 탈퇴할 수 있어요.)를 보여주고,
+            탈퇴 가능해지는 시각은 탈퇴 가능 여부 API의 availableAt으로 다시 받아 안내한다.
+            남은 일정 확인이 사용자 확인보다 먼저라, 카카오 연결 끊기로 이미 탈퇴됐고 막는 일정이 남은 사용자가 남은 access token으로 부르면 404가 아니라 이 코드다
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseVoid"
+    patch:
+      tags:
+      - 사용자
+      summary: 내 프로필 수정
+      description: |-
+        닉네임·이메일·프로필 사진을 바꾼다. 프로필 수정 화면(MY-02)의 [저장]에서 부른다. 응답은 내 프로필 조회와 같은 형태다.
+        바꿀 필드만 보낸다. 생략한 필드는 그대로 둔다. 현재 값과 정확히 같은 값은 바꾸지 않은 것으로 본다(닉네임 변경 제한에도 세지 않는다).
+        이메일을 빈 문자열("")로 보내면 이메일을 지운다.
+        프로필 사진은 프로필 사진 업로드 API(POST /api/v1/users/me/profile-image)가 돌려준 경로만 받는다. 사진을 바꾸면 이전에 올렸던 사진 파일은 지워진다.
+        이름·성별·생년월일은 바꿀 수 없다. 요청에 넣어도 무시한다. 화면에서는 읽기 전용으로 보여준다.
+        닉네임은 14일에 한 번만 바꿀 수 있다. 마지막 변경 후 14일 안에 다른 닉네임을 보내면 409 NICKNAME_CHANGE_RESTRICTED다.
+        가입 후 첫 변경은 제한이 없다. 다시 바꿀 수 있는 시각은 응답과 내 프로필 조회의 nicknameChangeableAt으로 알 수 있다.
+        바꾸기 전 닉네임은 14일 동안 다른 사람이 쓰지 못한다.
+        검사 순서는 형식 → 닉네임 변경 제한 → 닉네임 중복이다. 하나라도 실패하면 아무것도 저장하지 않는다.
+        같은 요청을 다시 보내도 된다. 두 번째 요청은 바뀐 것이 없어 그대로 성공한다.
+      operationId: updateMyProfile
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateMyProfileRequest"
+        required: true
+      responses:
+        "200":
+          description: 수정 완료. data는 바뀐 뒤의 내 프로필이다
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseMyProfileResponse"
+        "400":
+          description: |-
+            INVALID_REQUEST: 닉네임·이메일 형식 위반. errors에 필드(nickname, email)별 문구가 담긴다. 해당 칸 아래에 문구를 보여준다.
+            INVALID_PROFILE_IMAGE_URL: 업로드 API가 준 경로가 아니거나(빈 문자열·형식이 바뀐 경로 포함) 다른 회원이 쓰고 있는 경로다. 사진을 다시 올리게 한다.
+            INVALID_NICKNAME·INVALID_EMAIL: 서버의 안전망. 요청 검증을 통과한 값이면 나지 않는다
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseMyProfileResponse"
+        "401":
+          description: "UNAUTHENTICATED: 토큰이 없거나 만료·무효. 재발급 후 다시 부르거나 로그인 화면으로 간다"
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseMyProfileResponse"
+        "404":
+          description: "USER_NOT_FOUND: 토큰의 사용자가 없거나 탈퇴했다. 로그인 화면으로 간다"
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseMyProfileResponse"
+        "409":
+          description: |-
+            DUPLICATED_NICKNAME: 다른 회원이 쓰고 있거나 보호 기간이 남은 닉네임이다(대소문자 무시). 다른 닉네임을 입력하게 한다.
+            NICKNAME_CHANGE_RESTRICTED: 마지막 닉네임 변경 후 14일이 지나지 않았다. 내 프로필 조회의 nicknameChangeableAt으로 바꿀 수 있는 날짜를 안내한다
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseMyProfileResponse"
+  /api/v1/users/nickname-availability:
+    get:
+      tags:
+      - 사용자
+      summary: 닉네임 사용 가능 여부
+      description: |-
+        입력한 닉네임을 쓸 수 있는지 알려준다. 가입 닉네임 입력 화면과 프로필 수정 화면에서 닉네임 칸을 벗어날 때 부른다.
+        결과는 안내용이다. 가입·프로필 수정 API가 저장할 때 같은 검사를 다시 하므로, 여기서 true였어도 그 사이 다른 사람이 쓰면 가입·수정이 DUPLICATED_NICKNAME으로 실패할 수 있다.
+        토큰은 선택이다. 가입 중에는 토큰 없이 부른다. 토큰이 있으면 본인의 현재 닉네임은 사용 가능(true)으로 본다(대소문자 무시).
+        토큰이 틀리거나 만료돼도 401이 아니라 익명으로 처리한다. 이때는 본인 닉네임도 사용 중으로 나온다.
+        판정 순서: 형식(2~10자의 한글·영문·숫자·.·_)이 틀리면 INVALID_FORMAT, 본인의 현재 닉네임이면 true,
+        다른 회원이 쓰고 있거나 보호 기간(변경 전 14일, 탈퇴 90일)이 남았으면 DUPLICATED. 대소문자는 무시한다.
+        DUPLICATED는 사용 중과 보호 중을 구분하지 않는다. 보호 중임을 알리면 다른 회원의 탈퇴·변경 여부가 드러나기 때문이다.
+        조회만 하므로 같은 요청을 몇 번 다시 보내도 된다.
+      operationId: checkNicknameAvailability
+      parameters:
+      - name: nickname
+        in: query
+        description: 확인할 닉네임. 2~10자의 한글·영문·숫자·.·_
+        required: true
+        schema:
+          type: string
+        example: 민트초코
+      responses:
+        "200":
+          description: 판정 결과. 형식 오류·중복도 200이고 data.available과 data.reason으로 알려준다
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseNicknameAvailabilityResponse"
+        "400":
+          description: "INVALID_REQUEST: nickname 파라미터가 없다. 빈 값(?nickname=)은 400이\
+            \ 아니라 200 INVALID_FORMAT이다"
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseNicknameAvailabilityResponse"
+  /api/v1/users/me/withdrawal-eligibility:
+    get:
+      tags:
+      - 사용자
+      summary: 탈퇴 가능 여부
+      description: |-
+        지금 탈퇴할 수 있는지와 탈퇴할 수 있게 되는 시각을 알려준다. 회원 탈퇴 화면(MY-04)에서 [회원 탈퇴]를 누르면 부른다.
+        withdrawable이 true면 재확인 팝업을 띄우고, 사용자가 확인하면 탈퇴 API(DELETE /api/v1/users/me)를 부른다.
+        false면 탈퇴 불가 팝업에 availableAt(그 시각 이후 탈퇴 가능)을 안내한다.
+        탈퇴를 막는 일정: 내가 확정 참여했거나 개설한 일정 중 취소되지 않았고(예정·완료 모두) 시작 후 24시간이 지나지 않은 것.
+        취소된 일정과 참여를 취소한 일정은 막지 않는다. 시작 + 24시간이 정확히 지금이면 막지 않는다.
+        availableAt은 막는 일정 중 시작 시각이 가장 늦은 일정의 시작 + 24시간이다. 한국 시간 ISO-8601(오프셋 없음). 탈퇴할 수 있으면 null이다.
+        결과는 안내용이다. 이 응답 뒤에 일정에 참여하면 탈퇴 API가 409 WITHDRAWAL_BLOCKED로 막을 수 있다.
+        조회만 하므로 같은 요청을 몇 번 다시 보내도 된다.
+      operationId: checkWithdrawal
+      responses:
+        "200":
+          description: 판정 결과. 탈퇴할 수 없어도 200이고 data.withdrawable=false로 알려준다
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseWithdrawalEligibilityResponse"
+        "401":
+          description: "UNAUTHENTICATED: 토큰이 없거나 만료·무효. 재발급 후 다시 부르거나 로그인 화면으로 간다"
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseWithdrawalEligibilityResponse"
+  /api/v1/schedules/{scheduleId}:
+    get:
+      tags:
+      - 일정
+      summary: 일정 상세
+      description: |-
+        일정 하나의 내용과 보는 사람이 누를 수 있는 버튼을 준다. 일정 상세 화면(DTL)에 들어올 때,
+        그리고 참여·참여 취소·일정 취소를 부른 뒤(성공이든 실패든) 다시 불러 화면을 그린다.
+        토큰은 선택이다. 토큰 없이 부르면 viewerRole = GUEST이고, 토큰이 있으면 그 사용자의 역할(HOST·PARTICIPANT·NON_PARTICIPANT)과
+        그에 맞는 availableActions가 온다. 틀리거나 만료된 토큰은 401이 아니라 토큰이 없는 것(GUEST)으로 처리한다.
+        버튼은 availableActions에 든 동작만 활성으로 그린다. 비활성 버튼의 문구(모집 마감·완료·취소됨 등)는 displayStatus를 보고 FE가 정한다.
+        시작 시각이 지났는데 아직 모집 중으로 저장된 일정(상태 전환 전)도 displayStatus = RECRUITMENT_CLOSED로 온다.
+        장소는 개설 시점의 값이다. 개설자가 취소한 일정이면 cancellation에 취소 사유와 취소 일시가 온다(보는 사람과 관계없이). 취소되지 않았으면 null이다.
+        조회만 하므로 같은 요청을 몇 번 다시 보내도 된다.
+      operationId: getDetail
+      parameters:
+      - name: scheduleId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          description: 일정 상세. availableActions의 버튼만 활성으로 그린다
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseScheduleDetailResponse"
+        "400":
+          description: "INVALID_REQUEST: scheduleId가 UUID 형식이 아니다. 정상 화면 흐름에서는 나지\
+            \ 않는다"
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseScheduleDetailResponse"
+        "404":
+          description: |-
+            SCHEDULE_NOT_FOUND: 없거나 삭제된 일정. "찾을 수 없는 일정이에요." 토스트를 보여주고 목록 화면으로 간다.
+            없는 경로의 404(INVALID_REQUEST)와는 code로 구분한다
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseScheduleDetailResponse"
+  /api/v1/schedules/participating:
+    get:
+      tags:
+      - 일정
+      summary: 참여한 일정 목록
+      description: |-
+        내가 멤버로 참여한 일정을 카드로 보여준다. 목록 화면의 참여한 일정 탭에서 부른다. 로그인이 필요하다.
+        period로 기간을 고른다. 생략하면(UPCOMING) 완료 전(시작 + 12시간 전) 일정만 온다. 시작한 일정도 완료 전이면 온다.
+        period=PAST는 지난 일정이다. 완료된 일정(displayStatus = COMPLETED)과 시작 + 12시간이 지난 일정이 온다.
+        개설자가 취소한 일정은 완료 시각 전까지 UPCOMING에, 그 뒤에는 PAST에 displayStatus = CANCELED(일정 취소됨)로 온다.
+        내가 참여를 취소한 일정과 내가 연 일정은 어느 기간에도 오지 않는다(내가 연 일정은 개설한 일정 목록에 있다).
+        UPCOMING의 정렬은 시작 일시가 빠른 순(같으면 id 순), PAST는 늦은 순(같으면 id 역순)이다.
+        페이지(cursor, size, nextCursor)는 모집 중 목록과 같다. 다음 페이지는 같은 period에 cursor = nextCursor를 붙여 부른다. 그 밖의 필터는 없다.
+        없으면 items는 빈 배열이고 nextCursor는 null이다. 조회만 하므로 같은 요청을 몇 번 다시 보내도 된다.
+      operationId: listParticipating
+      parameters:
+      - name: period
+        in: query
+        description: |-
+          기간. UPCOMING(기본)은 완료 전(시작 + 12시간 전) 일정을 시작 빠른 순(같으면 id 순)으로,
+          PAST는 지난 일정(완료됐거나 시작 + 12시간이 지난 일정, 그 뒤에 남은 취소 일정 포함)을 시작 늦은 순(같으면 id 역순)으로 준다.
+          두 기간을 합치면 빠짐도 겹침도 없다. 생략하거나 빈 값이면 UPCOMING이다. 대문자 그대로 보낸다. 그 밖의 값은 400 INVALID_REQUEST.
+          기간을 바꾸면 cursor 없이 처음부터 부른다
+        required: false
+        schema:
+          type: string
+          default: UPCOMING
+          enum:
+          - UPCOMING
+          - PAST
+        example: PAST
+      - name: cursor
+        in: query
+        description: 이전 응답의 nextCursor를 그대로 보낸다. 생략하면 첫 페이지다. 해석할 수 없으면 400 INVALID_CURSOR
+        required: false
+        schema:
+          type: string
+      - name: size
+        in: query
+        description: "한 페이지 개수. 생략하면 20, 50보다 크면 50, 1보다 작으면 1로 맞춘다"
+        required: false
+        schema:
+          type: integer
+          format: int32
+        example: 20
+      responses:
+        "200":
+          description: 일정 카드 한 페이지. nextCursor가 null이면 마지막 페이지다
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseScheduleCardPageResponse"
+        "400":
+          description: |-
+            INVALID_REQUEST: period가 UPCOMING·PAST가 아니거나, size가 숫자가 아니다. 정상 화면 흐름에서는 나지 않는다.
+            INVALID_CURSOR: 해석할 수 없는 cursor. cursor 없이 처음부터 다시 부른다
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseScheduleCardPageResponse"
+        "401":
+          description: "UNAUTHENTICATED: 토큰이 없거나 만료·무효. 재발급 후 다시 부르거나 로그인 화면으로 간다"
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseScheduleCardPageResponse"
+  /api/v1/schedules/next:
+    get:
+      tags:
+      - 일정
+      summary: 다가오는 내 일정
+      description: |-
+        홈 상단 배너에 그릴 일정 1건을 준다. 홈 화면에 들어올 때 부른다. 로그인이 필요하다.
+        대상은 내가 멤버로 참여 확정했거나 내가 연 일정 중, 종료되지 않은 일정이다.
+        종료되지 않은 일정은 취소·완료되지 않았고 시작 일시 + 12시간이 지나지 않은 일정으로, 시작 전 일정과 시작해 진행 중인 일정이다.
+        정원이 차 모집 마감된 일정도 대상이다. 내가 참여를 취소한 일정, 취소된 일정, 완료된 일정(시작 일시 + 12시간이 된 일정 포함)은 대상이 아니다.
+        그중 시작 일시가 가장 빠른 1건만 온다(같으면 id 순으로 앞의 것). 진행 중인 일정이 있으면 그 일정이 온다.
+        진행 중인 일정은 startAt이 지금보다 과거다. D-DAY를 startAt으로 계산하면 0이거나, 자정을 넘긴 일정이면 하루 지난 값이 된다.
+        대상이 없으면 오류가 아니라 200이고 본문은 {"isSuccess":true}다(data 키가 빠진다). 이때는 쉬는시간 소개 배너를 그린다.
+        participantProfileImageUrls는 참여자 명단과 같은 순서(개설자 먼저 → 참여 일시 순)의 앞 3명의 사진이다. 나도 빼지 않는다.
+        확정 인원이 3명보다 적으면 그 수만큼 온다. 사진보다 확정 인원이 많아 "+N"을 그리려면 confirmedCount로 계산한다.
+        배너를 누르면 id로 일정 상세(GET /api/v1/schedules/{scheduleId})로 간다.
+        조회만 하므로 같은 요청을 몇 번 다시 보내도 된다.
+      operationId: getNext
+      responses:
+        "200":
+          description: "다가오는 내 일정 1건. 대상이 없으면 data가 빠진다({\"isSuccess\":true})"
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseNextScheduleResponse"
+        "401":
+          description: "UNAUTHENTICATED: 토큰이 없거나 만료·무효. 재발급 후 다시 부르거나 로그인 화면으로 간다"
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseNextScheduleResponse"
+  /api/v1/schedules/hosted:
+    get:
+      tags:
+      - 일정
+      summary: 개설한 일정 목록
+      description: |-
+        내가 연 일정을 카드로 보여준다. 목록 화면의 개설한 일정 탭에서 부르고, 일정 개설에 성공한 뒤 이 화면(내가 연 일정)으로 와서 부른다.
+        로그인이 필요하다. period로 기간을 고른다. 생략하면(UPCOMING) 완료 전(시작 + 12시간 전) 일정만 온다. 방금 연 일정도 온다.
+        period=PAST는 지난 일정이다. 완료된 일정(displayStatus = COMPLETED)과 시작 + 12시간이 지난 일정이 온다.
+        내가 취소한 일정은 완료 시각 전까지 UPCOMING에, 그 뒤에는 PAST에 displayStatus = CANCELED(일정 취소됨)로 온다.
+        멤버로 참여만 한 일정은 어느 기간에도 오지 않는다.
+        UPCOMING의 정렬은 시작 일시가 빠른 순(같으면 id 순), PAST는 늦은 순(같으면 id 역순)이다.
+        페이지(cursor, size, nextCursor)는 모집 중 목록과 같다. 다음 페이지는 같은 period에 cursor = nextCursor를 붙여 부른다. 그 밖의 필터는 없다.
+        없으면 items는 빈 배열이고 nextCursor는 null이다. 조회만 하므로 같은 요청을 몇 번 다시 보내도 된다.
+      operationId: listHosted
+      parameters:
+      - name: period
+        in: query
+        description: |-
+          기간. UPCOMING(기본)은 완료 전(시작 + 12시간 전) 일정을 시작 빠른 순(같으면 id 순)으로,
+          PAST는 지난 일정(완료됐거나 시작 + 12시간이 지난 일정, 그 뒤에 남은 취소 일정 포함)을 시작 늦은 순(같으면 id 역순)으로 준다.
+          두 기간을 합치면 빠짐도 겹침도 없다. 생략하거나 빈 값이면 UPCOMING이다. 대문자 그대로 보낸다. 그 밖의 값은 400 INVALID_REQUEST.
+          기간을 바꾸면 cursor 없이 처음부터 부른다
+        required: false
+        schema:
+          type: string
+          default: UPCOMING
+          enum:
+          - UPCOMING
+          - PAST
+        example: PAST
+      - name: cursor
+        in: query
+        description: 이전 응답의 nextCursor를 그대로 보낸다. 생략하면 첫 페이지다. 해석할 수 없으면 400 INVALID_CURSOR
+        required: false
+        schema:
+          type: string
+      - name: size
+        in: query
+        description: "한 페이지 개수. 생략하면 20, 50보다 크면 50, 1보다 작으면 1로 맞춘다"
+        required: false
+        schema:
+          type: integer
+          format: int32
+        example: 20
+      responses:
+        "200":
+          description: 일정 카드 한 페이지. nextCursor가 null이면 마지막 페이지다
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseScheduleCardPageResponse"
+        "400":
+          description: |-
+            INVALID_REQUEST: period가 UPCOMING·PAST가 아니거나, size가 숫자가 아니다. 정상 화면 흐름에서는 나지 않는다.
+            INVALID_CURSOR: 해석할 수 없는 cursor. cursor 없이 처음부터 다시 부른다
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseScheduleCardPageResponse"
+        "401":
+          description: "UNAUTHENTICATED: 토큰이 없거나 만료·무효. 재발급 후 다시 부르거나 로그인 화면으로 간다"
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseScheduleCardPageResponse"
+  /api/v1/regions:
+    get:
+      tags:
+      - 지역
+      summary: 지역 목록
+      description: |-
+        서비스 중인 지역 목록. 일정 목록의 지역 필터와 장소 선택의 지역 칩을 그릴 때 부른다.
+        토큰 없이 부를 수 있다. 서비스하지 않는(비활성) 지역은 빠지고, 서버가 정한 노출 순서(display_order)대로 온다.
+        조회만 하므로 같은 요청을 몇 번 다시 보내도 된다.
+      operationId: findRegions
+      responses:
+        "200":
+          description: 노출 순서대로 정렬된 지역 목록
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseListRegionResponse"
+      security: []
+  /api/v1/place-candidates:
+    get:
+      tags:
+      - 장소 후보
+      summary: 장소 후보
+      description: |-
+        활동이 고를 수 있는 유형의 장소 목록(보드게임 → 보드게임카페, 방탈출 → 방탈출 매장, 산책 → 공원).
+        장소 선택 화면에 들어올 때와 지역 칩을 바꿀 때 부른다. 목록과 지도 핀을 이 결과로 그리고, 고른 장소의 id를 일정 개설의 placeId로 보낸다.
+        토큰 없이 부를 수 있다. 검수를 통과하고 영업 중인, 서비스 중인 지역의 장소만 온다.
+        정렬은 지역 노출 순서(display_order), 그 안에서 장소명 순이다. 페이지를 나누지 않는다.
+        조회만 하므로 같은 요청을 몇 번 다시 보내도 된다.
+      operationId: listPlaceCandidates
+      parameters:
+      - name: categoryId
+        in: query
+        description: 활동 ID. 활동 목록 API의 id
+        required: true
+        schema:
+          type: string
+          format: uuid
+        example: 01a19cc6-3d80-7000-8000-000000000001
+      - name: regionCode
+        in: query
+        description: 지역 코드. 지역 목록 API의 code. 생략하면 서비스 중인 지역 전체다. 빈 값으로 보내지 않는다
+        required: false
+        schema:
+          type: string
+        example: 11440
+      responses:
+        "200":
+          description: 정렬된 장소 후보 목록. 조건에 맞는 장소가 없으면 빈 배열이고 화면에 결과 없음을 보여준다
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseListPlaceCandidateResponse"
+        "400":
+          description: |-
+            INVALID_REQUEST: categoryId가 없거나 UUID 형식이 아니다.
+            INVALID_CATEGORY: 없거나 숨긴 활동. 활동 목록을 다시 불러 고르게 한다. 지역도 틀렸어도 이 코드가 온다.
+            INVALID_REGION: 없거나 서비스하지 않는 지역, 빈 값으로 보낸 regionCode. 지역 목록을 다시 불러 고르게 한다
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseListPlaceCandidateResponse"
+      security: []
+  /api/v1/auth/{provider}/callback:
+    get:
+      tags:
+      - 인증
+      summary: 소셜 인증 콜백
+      description: |-
+        소셜이 호출하는 주소다. 클라이언트가 직접 부르지 않는다.
+        기존 회원이면 refreshToken 쿠키를, 신규면 signUpToken 쿠키를 심고 프론트엔드로 302 리다이렉트한다.
+        신규는 쿼리로 signUp=true가 붙는다. 토큰은 URL에 담지 않는다.
+        쿼리 state와 oauthState 쿠키가 같을 때만 소셜 인증을 하고, 성공하면 oauthState 쿠키를 지운다.
+        실패도 JSON이 아니라 프론트엔드로 302 리다이렉트한다. 주소는 {프론트엔드 콜백}?error=<코드>이고 쿠키를 심지 않는다.
+        - INVALID_OAUTH_STATE: state가 없거나, oauthState 쿠키가 없거나(10분 지남, 다른 브라우저), 둘이 다르다(로그인 CSRF 방지).
+          로그인을 시작한 브라우저가 아니거나, 다른 탭에서 로그인을 새로 시작한 경우다. 이때는 oauthState 쿠키를 건드리지 않는다.
+        - SOCIAL_LOGIN_CANCELED: 소셜 동의 화면에서 취소했다.
+        - INVALID_SOCIAL_CODE: 소셜 인증이 끝나지 않았다(인가 코드가 없거나 틀렸다, 소셜이 오류를 보냈다).
+        - UNSUPPORTED_SOCIAL_PROVIDER: 이 소셜로는 로그인할 수 없다.
+        - SOCIAL_USER_FETCH_FAILED: 소셜 사용자 정보를 가져오지 못했다.
+        - INTERNAL_ERROR: 서버 오류.
+        state가 맞은 뒤의 실패(INVALID_OAUTH_STATE 밖의 코드)는 oauthState 쿠키를 지운다. 소셜이 보낸 값은 주소에 싣지 않는다.
+      operationId: callback
+      parameters:
+      - name: provider
+        in: path
+        required: true
+        schema:
+          type: string
+          enum:
+          - KAKAO
+          - NAVER
+          - APPLE
+      - name: code
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: error
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: state
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: oauthState
+        in: cookie
+        required: false
+        schema:
+          type: string
+      responses:
+        "302":
+          description: "프론트엔드로 이동. 성공이면 쿠키가 심어지고, 실패면 쿼리로 error=<코드>가 붙는다"
+      security: []
+  /api/v1/auth/{provider}/authorize:
+    get:
+      tags:
+      - 인증
+      summary: 소셜 로그인 시작
+      description: |-
+        소셜 인증 페이지로 302 리다이렉트한다. 클라이언트는 소셜 앱 키를 갖지 않는다.
+        **fetch나 XHR로 부르지 않는다.** 브라우저를 이동시켜야 한다(window.location.href = ...).
+        fetch는 리다이렉트를 따라가 소셜 도메인에 닿고, 소셜은 CORS 헤더를 주지 않아 실패한다.
+        같은 이유로 Swagger의 Try it out에서도 실패한다. 주소창에 직접 입력해 시험한다.
+        요청마다 난수 state를 만들어 소셜 인증 주소에 싣고, 같은 값을 oauthState 쿠키(HttpOnly, SameSite=Lax, 10분)로 심는다.
+        콜백이 이 둘을 대조하므로 로그인은 시작한 브라우저에서 끝나야 한다.
+      operationId: authorize
+      parameters:
+      - name: provider
+        in: path
+        required: true
+        schema:
+          type: string
+          enum:
+          - KAKAO
+          - NAVER
+          - APPLE
+      responses:
+        "302":
+          description: 소셜 인증 페이지로 이동. Location 헤더에 주소가 담기고 oauthState 쿠키가 심어진다
+      security: []
+  /api/v1/auth/signup/session:
+    get:
+      tags:
+      - 인증
+      summary: 가입 세션 조회
+      description: |-
+        프로필 완성 화면의 기본값(소셜 닉네임·사진)을 돌려준다. signUpToken 쿠키가 필요하므로 credentials를 포함해 호출한다.
+        세션이 만료되면 401 INVALID_SIGNUP_TOKEN이 오고, 소셜 로그인부터 다시 해야 한다.
+      operationId: signUpSession
+      parameters:
+      - name: signUpToken
+        in: cookie
+        required: false
+        schema:
+          type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseSignUpSessionResponse"
+      security: []
+  /api/v1/activity-categories:
+    get:
+      tags:
+      - 활동
+      summary: 활동 목록
+      description: |-
+        고를 수 있는 활동(보드게임·방탈출·산책 등) 목록. 일정 개설의 활동 선택과 일정 목록의 활동 필터를 그릴 때 부른다.
+        토큰 없이 부를 수 있다. 숨긴(비활성) 활동은 빠지고, 서버가 정한 노출 순서(display_order)대로 온다.
+        조회만 하므로 같은 요청을 몇 번 다시 보내도 된다.
+      operationId: findActivityCategories
+      responses:
+        "200":
+          description: 노출 순서대로 정렬된 활동 목록
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseListActivityCategoryResponse"
+      security: []
+  /api/v1/schedules/{scheduleId}/participants/me:
+    delete:
+      tags:
+      - 일정
+      summary: 참여 취소
+      description: |-
+        내 참여를 취소한다. 참여 취소 확인 팝업의 [확인]에서 부른다. 로그인이 필요하다. 요청 본문은 없다.
+        성공하면 200이고 data는 없다. 성공이든 실패든 일정 상세(GET /api/v1/schedules/{scheduleId})를 다시 불러 화면을 그린다.
+        시작 후에도 완료(시작 + 12시간) 전까지 취소할 수 있다. 시작 전에 취소해 자리가 나면 마감된 모집이 다시 열리고,
+        시작 후 취소로 자리가 나도 모집은 다시 열리지 않는다. 취소한 뒤 다시 참여할 수 있다.
+        두 번 눌려 같은 요청이 두 번 와도 취소는 한 번이다. 두 번째 요청은 409 NOT_PARTICIPANT이고, 재시도해도 안전하다.
+        여러 조건에 걸리면 SCHEDULE_NOT_FOUND → HOST_CANNOT_LEAVE → NOT_PARTICIPANT → PARTICIPATION_NOT_CANCELABLE 순서로 앞의 것이 온다.
+      operationId: leave
+      parameters:
+      - name: scheduleId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          description: 참여 취소 완료. data는 없다. 일정 상세를 다시 불러 그린다
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseVoid"
+        "400":
+          description: "INVALID_REQUEST: scheduleId가 UUID 형식이 아니다. 정상 화면 흐름에서는 나지\
+            \ 않는다"
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseVoid"
+        "401":
+          description: "UNAUTHENTICATED: 토큰이 없거나 만료·무효. 재발급 후 다시 부르거나 로그인 화면으로 간다"
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseVoid"
+        "404":
+          description: |-
+            SCHEDULE_NOT_FOUND: 없거나 삭제된 일정. "찾을 수 없는 일정이에요"를 보여주고 이전 화면으로 간다.
+            없는 경로의 404(INVALID_REQUEST)와는 code로 구분한다
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseVoid"
+        "409":
+          description: |-
+            HOST_CANNOT_LEAVE: 내가 연 일정이다. 개설자는 참여를 취소할 수 없다. 상세를 다시 불러 그린다.
+            NOT_PARTICIPANT: 참여 확정 상태가 아니다(참여한 적 없음, 이미 취소함 포함). 재시도해도 안전하다. 상세를 다시 불러 그린다.
+            PARTICIPATION_NOT_CANCELABLE: 취소됐거나 완료된(시작 + 12시간이 지난) 일정이다. 상세를 다시 불러 그린다
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseVoid"
+components:
+  schemas:
+    ApiResponseProfileImageResponse:
+      type: object
+      properties:
+        isSuccess:
+          type: boolean
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: "#/components/schemas/ProfileImageResponse"
+        errors:
+          type: array
+          items:
+            $ref: "#/components/schemas/FieldError"
+    FieldError:
+      type: object
+      properties:
+        field:
+          type: string
+        message:
+          type: string
+    ProfileImageResponse:
+      type: object
+      properties:
+        profileImageUrl:
+          type: string
+          description: 저장된 사진 경로. 프로필 수정 요청(PATCH /api/v1/users/me)의 profileImageUrl에
+            그대로 넣는다
+          example: /images/profiles/0a1b2c3d-4e5f-6071-8293-a4b5c6d7e8f9.png
+    CreateScheduleRequest:
+      type: object
+      properties:
+        categoryId:
+          type: string
+          format: uuid
+          description: 활동 ID. 활동 목록 API(GET /api/v1/activity-categories) 응답의 id
+          example: 01a19cc6-3d80-7000-8000-000000000001
+        placeId:
+          type: string
+          format: uuid
+          description: 장소 ID. 장소 후보 API 응답의 id. 장소는 활동이 고를 수 있는 유형이어야 한다. 장소명·주소·좌표는
+            보내지 않는다(서버가 장소에서 읽어 저장한다)
+          example: 01a1a2b3-0000-7000-8000-000000000001
+        title:
+          type: string
+          description: 활동명. 앞뒤 공백을 뺀 길이로 1~20자. 저장되는 값은 앞뒤 공백을 뺀 값이다
+          example: 보드게임 같이 해요
+          pattern: "^\\s*\\S(?:[\\s\\S]{0,18}\\S)?\\s*$"
+        durationType:
+          type: string
+          description: "예상 소요 시간. SHORT 1시간 내외(60분), NORMAL 2시간 내외(120분), LONG 3시간\
+            \ 이상(180분)"
+          enum:
+          - SHORT
+          - NORMAL
+          - LONG
+          example: NORMAL
+        description:
+          type: string
+          description: 간략 설명. 앞뒤 공백을 뺀 길이로 10~500자. 줄바꿈을 쓸 수 있다. 저장되는 값은 앞뒤 공백을 뺀
+            값이다
+          example: 처음 오시는 분도 환영해요. 룰은 같이 배우면서 해요.
+          pattern: "^\\s*\\S[\\s\\S]{8,498}\\S\\s*$"
+        startAt:
+          type: string
+          format: date-time
+          description: 시작 일시. 오프셋 없는 한국 시간. 분은 00 또는 30이고 초는 0. 지금 + 1시간 이후(같으면 허용)이고
+            시작 날짜가 오늘 + 30일 이내
+          example: 2026-11-07T19:30:00
+        capacity:
+          type: integer
+          format: int32
+          description: 인원. 개설자를 포함한 전체 인원으로 4~24
+          example: 6
+      required:
+      - capacity
+      - categoryId
+      - description
+      - durationType
+      - placeId
+      - startAt
+      - title
+    ApiResponseCreateScheduleResponse:
+      type: object
+      properties:
+        isSuccess:
+          type: boolean
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: "#/components/schemas/CreateScheduleResponse"
+        errors:
+          type: array
+          items:
+            $ref: "#/components/schemas/FieldError"
+    CreateScheduleResponse:
+      type: object
+      properties:
+        scheduleId:
+          type: string
+          format: uuid
+          description: 만든 일정의 ID
+          example: 01a1a2b3-4c5d-7e6f-8a9b-0c1d2e3f4a5b
+    ApiResponseVoid:
+      type: object
+      properties:
+        isSuccess:
+          type: boolean
+        code:
+          type: string
+        message:
+          type: string
+        data: {}
+        errors:
+          type: array
+          items:
+            $ref: "#/components/schemas/FieldError"
+    CancelScheduleRequest:
+      type: object
+      properties:
+        reason:
+          type: string
+          description: |-
+            취소 사유. 필수다. 앞뒤 공백을 뺀 길이로 1~100자. 줄바꿈을 쓸 수 있다. 저장되는 값은 앞뒤 공백을 뺀 값이다.
+            취소된 일정 상세의 cancellation.reason으로 참여자에게 보인다
+          example: 개인 사정으로 일정을 취소하게 됐어요. 죄송해요.
+          pattern: "^\\s*\\S(?:[\\s\\S]{0,98}\\S)?\\s*$"
+      required:
+      - reason
+    ApiResponseTokenResponse:
+      type: object
+      properties:
+        isSuccess:
+          type: boolean
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: "#/components/schemas/TokenResponse"
+        errors:
+          type: array
+          items:
+            $ref: "#/components/schemas/FieldError"
+    TokenResponse:
+      type: object
+      properties:
+        accessToken:
+          type: string
+          description: 인증이 필요한 API의 Authorization 헤더에 Bearer로 넣는다. 30분 뒤 만료되며 메모리에만
+            보관한다
+    SignUpRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          description: 실명. 2~20자의 한글 또는 영문만 쓸 수 있다. 공백·숫자는 받지 않는다. 남에게 보이지 않고 가입 후
+            바꿀 수 없다
+          example: 김민트
+          pattern: "^[가-힣a-zA-Z]{2,20}$"
+        nickname:
+          type: string
+          description: 일정에서 다른 사람에게 보일 이름. 2~10자의 한글·영문·숫자·.·_만 쓸 수 있다. 대소문자만 다른 닉네임은
+            같은 닉네임으로 본다. 소셜 닉네임이 기본값이고 바꿀 수 있다
+          example: 민트초코
+          pattern: "^[가-힣a-zA-Z0-9._]{2,10}$"
+        email:
+          type: string
+          description: "이메일. 선택 입력이다. 생략하거나 빈 문자열이면 없음으로 저장한다. local@domain.tld 형식\
+            , 최대 100자. 앞뒤 공백은 다듬지 않고 거부한다. 대소문자는 입력한 그대로 저장한다"
+          example: mint@example.com
+          maxLength: 100
+          minLength: 0
+          pattern: "^([A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)*\\.[A-Za-z]{2,})?$"
+        gender:
+          type: string
+          description: 성별. 일정 참여자 구성 표시에 쓰인다
+          enum:
+          - FEMALE
+          - MALE
+          example: FEMALE
+        birthDate:
+          type: string
+          format: date
+          description: 생년월일. 연령대 계산에 쓰이고 생년월일 자체는 공개되지 않는다. 가입일 기준 만 18세 이상이어야 한다
+          example: 1996-04-12
+        profileImageUrl:
+          type: string
+          description: "프로필 사진 업로드 API가 돌려준 경로. 비워 두면 소셜에서 받아온 사진을 쓰고, 그것도 없으면 기본\
+            \ 이미지가 된다"
+          example: /images/profiles/0a1b2c3d-4e5f-6071-8293-a4b5c6d7e8f9.png
+      required:
+      - birthDate
+      - gender
+      - name
+      - nickname
+    UpdateMyProfileRequest:
+      type: object
+      properties:
+        nickname:
+          type: string
+          description: 새 닉네임. 바꾸지 않으면 생략한다. 2~10자의 한글·영문·숫자·.·_만 쓸 수 있다. 현재와 정확히 같은
+            값은 바꾸지 않은 것으로 본다. 대소문자만 달라도 변경이다. 마지막 변경 후 14일 안에는 바꿀 수 없다
+          example: 민트라떼
+          pattern: "^[가-힣a-zA-Z0-9._]{2,10}$"
+        email:
+          type: string
+          description: "새 이메일. 바꾸지 않으면 생략한다. 빈 문자열이면 이메일을 지운다. local@domain.tld 형식\
+            , 최대 100자. 앞뒤 공백은 다듬지 않고 거부한다"
+          example: mint@example.com
+          maxLength: 100
+          minLength: 0
+          pattern: "^([A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)*\\.[A-Za-z]{2,})?$"
+        profileImageUrl:
+          type: string
+          description: "새 프로필 사진 경로. 바꾸지 않으면 생략한다. 프로필 사진 업로드 API(POST /api/v1/users/me/profile-image)가\
+            \ 돌려준 경로만 받는다. 빈 문자열, 다른 주소, 형식을 바꾼 경로, 다른 회원이 쓰고 있는 경로는 400 INVALID_PROFILE_IMAGE_URL이\
+            다. 바꾸면 이전에 올렸던 사진 파일은 지워진다"
+          example: /images/profiles/0a1b2c3d-4e5f-6071-8293-a4b5c6d7e8f9.png
+    AgeGroupResponse:
+      type: object
+      properties:
+        decade:
+          type: integer
+          format: int32
+          description: 십의 자리 × 10. 20이면 20대다. 만 18·19세는 10이다
+          example: 20
+        phase:
+          type: string
+          description: "EARLY 초반(일의 자리 0~3), MID 중반(4~6), LATE 후반(7~9). 18·19세는 10대\
+            \ 후반(LATE)이다"
+          enum:
+          - EARLY
+          - MID
+          - LATE
+          example: LATE
+    ApiResponseMyProfileResponse:
+      type: object
+      properties:
+        isSuccess:
+          type: boolean
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: "#/components/schemas/MyProfileResponse"
+        errors:
+          type: array
+          items:
+            $ref: "#/components/schemas/FieldError"
+    MyProfileResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: 사용자 ID
+          example: 01a19cc6-3d80-7000-8000-000000000001
+        name:
+          type: string
+          description: 실명. 바꿀 수 없다
+          example: 김민트
+        nickname:
+          type: string
+          description: 닉네임
+          example: 민트초코
+        gender:
+          type: string
+          description: "성별. FEMALE 여성, MALE 남성. 바꿀 수 없으므로 읽기 전용으로 보여준다"
+          enum:
+          - FEMALE
+          - MALE
+          example: FEMALE
+        birthDate:
+          type: string
+          format: date
+          description: 생년월일(yyyy-MM-dd). 바꿀 수 없다
+          example: 1996-04-12
+        email:
+          type: string
+          description: 이메일. 등록하지 않았으면 빈 문자열이다(null이 아니다)
+          example: mint@example.com
+        profileImageUrl:
+          type: string
+          description: 프로필 사진 경로. 도메인 없이 경로만 온다. 사진을 올리지 않았으면 소셜 사진 주소나 기본 이미지 경로다
+          example: /images/profiles/0a1b2c3d-4e5f-6071-8293-a4b5c6d7e8f9.png
+        ageGroup:
+          $ref: "#/components/schemas/AgeGroupResponse"
+          description: 연령대. 오늘(한국 시간) 기준 만 나이로 계산한다
+        nicknameChangeableAt:
+          type: string
+          format: date-time
+          description: |-
+            닉네임을 다시 바꿀 수 있는 시각. 한국 시간 ISO-8601(오프셋 없음).
+            마지막 닉네임 변경 후 14일이 지나지 않았으면 그 시각이고, 지금 바꿀 수 있으면(바꾼 적이 없을 때 포함) null이다.
+            값이 있으면 닉네임 칸을 막고 이 날짜를 안내한다
+          example: 2026-11-23T14:30:00
+    ApiResponseNicknameAvailabilityResponse:
+      type: object
+      properties:
+        isSuccess:
+          type: boolean
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: "#/components/schemas/NicknameAvailabilityResponse"
+        errors:
+          type: array
+          items:
+            $ref: "#/components/schemas/FieldError"
+    NicknameAvailabilityResponse:
+      type: object
+      properties:
+        available:
+          type: boolean
+          description: 쓸 수 있는 닉네임이면 true
+          example: false
+        reason:
+          type: string
+          description: |-
+            쓸 수 없는 이유. available이 true면 null이다.
+            INVALID_FORMAT: 2~10자의 한글·영문·숫자·.·_가 아니다. 형식 안내 문구를 보여준다.
+            DUPLICATED: 다른 회원이 쓰고 있거나 보호 기간(변경 전 14일, 탈퇴 90일)이 남은 닉네임이다. 둘을 구분하지 않는다. 다른 닉네임을 입력하게 한다
+          enum:
+          - INVALID_FORMAT
+          - DUPLICATED
+          example: DUPLICATED
+    ApiResponseWithdrawalEligibilityResponse:
+      type: object
+      properties:
+        isSuccess:
+          type: boolean
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: "#/components/schemas/WithdrawalEligibilityResponse"
+        errors:
+          type: array
+          items:
+            $ref: "#/components/schemas/FieldError"
+    WithdrawalEligibilityResponse:
+      type: object
+      properties:
+        withdrawable:
+          type: boolean
+          description: "지금 탈퇴할 수 있는지. true면 탈퇴 재확인 팝업을, false면 탈퇴 불가 팝업을 띄운다"
+          example: false
+        availableAt:
+          type: string
+          format: date-time
+          description: |-
+            탈퇴할 수 있게 되는 시각. 한국 시간 ISO-8601(오프셋 없음).
+            탈퇴를 막는 일정 중 시작 시각이 가장 늦은 일정의 시작 + 24시간이다. 탈퇴 불가 팝업에 안내할 때 쓴다.
+            withdrawable이 true면 null이다
+          example: 2026-11-15T19:00:00
+    ApiResponseScheduleCardPageResponse:
+      type: object
+      properties:
+        isSuccess:
+          type: boolean
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: "#/components/schemas/ScheduleCardPageResponse"
+        errors:
+          type: array
+          items:
+            $ref: "#/components/schemas/FieldError"
+    ScheduleCardCategory:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: 활동 ID
+          example: 01a19cc6-3d80-7000-8000-000000000001
+        name:
+          type: string
+          description: 활동 이름. 지금은 고를 수 없는(숨긴) 활동이어도 이름이 온다. 활동 정보를 찾을 수 없으면 빈 문자열
+          example: 보드게임
+    ScheduleCardPageResponse:
+      type: object
+      properties:
+        items:
+          type: array
+          description: "일정 카드. 순서는 목록마다 다르다(모집 중 목록은 sort, 참여한·개설한 목록은 period에 따른다\
+            ). 받은 순서 그대로 그린다. 없으면 빈 배열"
+          items:
+            $ref: "#/components/schemas/ScheduleCardResponse"
+        nextCursor:
+          type: string
+          description: |-
+            다음 페이지 커서. 다음 페이지를 부를 때 그대로 cursor로 보낸다. 마지막 페이지면 null이다.
+            내용을 해석하지 않는 불투명 문자열이다(영문·숫자·_·-만 쓴다)
+          example: MjAyNi0xMS0xNFQxOTozMHwwMWExYzNkNC0wMDAwLTcwMDAtODAwMC0wMDAwMDAwMDAwMDE
+    ScheduleCardResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: 일정 ID. 일정 상세로 갈 때 쓴다
+          example: 01a1c3d4-0000-7000-8000-000000000001
+        category:
+          $ref: "#/components/schemas/ScheduleCardCategory"
+          description: 활동
+        title:
+          type: string
+          description: 활동명(일정 제목)
+          example: 보드게임 같이 해요
+        regionName:
+          type: string
+          description: "지역 이름(시군구). 지역 정보를 찾을 수 없으면 빈 문자열이고, 그때는 지역을 표시하지 않는다"
+          example: 마포구
+        startAt:
+          type: string
+          format: date-time
+          description: "시작 일시. 한국 시간, 오프셋 없는 ISO-8601"
+          example: 2026-11-14T19:30:00
+        confirmedCount:
+          type: integer
+          format: int32
+          description: 확정 인원. 개설자를 포함한다
+          example: 3
+        capacity:
+          type: integer
+          format: int32
+          description: 정원. 개설자를 포함한다
+          example: 6
+        remainingSeats:
+          type: integer
+          format: int32
+          description: 남은 자리 = capacity − confirmedCount. 0이면 정원이 찼다
+          example: 3
+        displayStatus:
+          type: string
+          description: |-
+            화면에 보여줄 상태. 서버가 일정 상태·모집 상태·시각을 합쳐 정한다. FE는 이 값만 보고 배지를 그린다.
+            RECRUITING: 모집 중. RECRUITMENT_CLOSED: 모집 마감(정원이 찼거나 시작 시각이 지났다).
+            CANCELED: 일정 취소됨(개설자가 취소했다. 참여한·개설한 목록에만 나온다).
+            COMPLETED: 완료. 목록에는 나오지 않는다
+          enum:
+          - CANCELED
+          - COMPLETED
+          - RECRUITMENT_CLOSED
+          - RECRUITING
+          example: RECRUITING
+        createdAt:
+          type: string
+          format: date-time
+          description: "개설 일시. 한국 시간, 오프셋 없는 ISO-8601. NEW 배지를 붙일지 정할 때 쓴다"
+          example: 2026-11-10T09:12:34.567
+    ApiResponseScheduleDetailResponse:
+      type: object
+      properties:
+        isSuccess:
+          type: boolean
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: "#/components/schemas/ScheduleDetailResponse"
+        errors:
+          type: array
+          items:
+            $ref: "#/components/schemas/FieldError"
+    ScheduleDetailAgeGroup:
+      type: object
+      description: "연령대. 십의 자리를 먼저 비교하고, 같으면 초반 < 중반 < 후반이다"
+      properties:
+        decade:
+          type: integer
+          format: int32
+          description: 십의 자리 × 10. 20이면 20대다. 만 18·19세는 10이다
+          example: 20
+        phase:
+          type: string
+          description: "EARLY 초반(일의 자리 0~3), MID 중반(4~6), LATE 후반(7~9). 18·19세는 10대\
+            \ 후반(LATE)이다"
+          enum:
+          - EARLY
+          - MID
+          - LATE
+          example: LATE
+    ScheduleDetailCancellation:
+      type: object
+      properties:
+        reason:
+          type: string
+          description: 개설자가 적은 취소 사유. 1~100자이고 줄바꿈이 들어 있을 수 있다
+          example: 개인 사정으로 일정을 취소하게 됐어요. 죄송해요.
+        canceledAt:
+          type: string
+          format: date-time
+          description: "취소 일시. 한국 시간, 오프셋 없는 ISO-8601"
+          example: 2026-11-12T08:30:12.345
+    ScheduleDetailCategory:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: 활동 ID
+          example: 01a19cc6-3d80-7000-8000-000000000001
+        name:
+          type: string
+          description: 활동 이름. 지금은 고를 수 없는(숨긴) 활동이어도 이름이 온다. 활동 정보를 찾을 수 없으면 빈 문자열
+          example: 보드게임
+    ScheduleDetailHost:
+      type: object
+      properties:
+        nickname:
+          type: string
+          description: 닉네임. 탈퇴했으면 "탈퇴한 사용자"
+          example: 민트초코
+        profileImageUrl:
+          type: string
+          description: 프로필 사진 경로. 도메인 없이 경로만 온다. 탈퇴했으면 기본 이미지 경로
+          example: /images/profiles/0a1b2c3d-4e5f-6071-8293-a4b5c6d7e8f9.png
+        withdrawn:
+          type: boolean
+          description: 탈퇴한 개설자면 true. 화면에 탈퇴 표시를 붙일 때 쓴다
+          example: false
+    ScheduleDetailParticipantSummary:
+      type: object
+      properties:
+        count:
+          type: integer
+          format: int32
+          description: 확정 참여자 수. 개설자를 포함한다
+          example: 3
+        maleCount:
+          type: integer
+          format: int32
+          description: 남자 수. 탈퇴한 참여자도 센다. 성별을 알 수 없는 참여자는 남자·여자 어느 쪽에도 세지 않는다
+          example: 1
+        femaleCount:
+          type: integer
+          format: int32
+          description: 여자 수. 세는 기준은 maleCount와 같다
+          example: 2
+        minAgeGroup:
+          $ref: "#/components/schemas/ScheduleDetailAgeGroup"
+          description: 가장 낮은 연령대. 탈퇴한 참여자는 빼고 고른다. 연령대를 아는 참여자가 없으면(전원 탈퇴) null
+        maxAgeGroup:
+          $ref: "#/components/schemas/ScheduleDetailAgeGroup"
+          description: 가장 높은 연령대. 고르는 기준은 minAgeGroup과 같다. 연령대를 아는 참여자가 없으면 null
+    ScheduleDetailPlace:
+      type: object
+      properties:
+        name:
+          type: string
+          description: 장소 이름
+          example: 레드버튼 홍대점
+        roadAddress:
+          type: string
+          description: 도로명 주소
+          example: 서울특별시 마포구 와우산로 1
+        addressDetail:
+          type: string
+          description: 상세주소. 없으면 빈 문자열
+          example: 2층
+        latitude:
+          type: number
+          description: 위도(WGS84)
+          example: 37.55
+        longitude:
+          type: number
+          description: 경도(WGS84)
+          example: 126.92
+        regionName:
+          type: string
+          description: "지역 이름(시군구). 지역 정보를 찾을 수 없으면 빈 문자열이고, 그때는 지역을 표시하지 않는다"
+          example: 마포구
+    ScheduleDetailResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: 일정 ID
+          example: 01a1c3d4-0000-7000-8000-000000000001
+        title:
+          type: string
+          description: 활동명(일정 제목)
+          example: 보드게임 같이 해요
+        description:
+          type: string
+          description: 간략 설명. 줄바꿈이 들어 있을 수 있다
+          example: 처음 오시는 분도 환영해요. 룰은 같이 배우면서 해요.
+        startAt:
+          type: string
+          format: date-time
+          description: "시작 일시. 한국 시간, 오프셋 없는 ISO-8601"
+          example: 2026-11-14T19:30:00
+        createdAt:
+          type: string
+          format: date-time
+          description: "개설 일시. 한국 시간, 오프셋 없는 ISO-8601"
+          example: 2026-11-10T09:12:34.567
+        durationType:
+          type: string
+          description: "예상 소요 시간. SHORT 1시간 내외(60분), NORMAL 2시간 내외(120분), LONG 3시간\
+            \ 이상(180분)"
+          enum:
+          - SHORT
+          - NORMAL
+          - LONG
+          example: NORMAL
+        category:
+          $ref: "#/components/schemas/ScheduleDetailCategory"
+          description: 활동
+        host:
+          $ref: "#/components/schemas/ScheduleDetailHost"
+          description: 개설자
+        confirmedCount:
+          type: integer
+          format: int32
+          description: 확정 인원. 개설자를 포함한다
+          example: 3
+        capacity:
+          type: integer
+          format: int32
+          description: 정원. 개설자를 포함한다
+          example: 6
+        remainingSeats:
+          type: integer
+          format: int32
+          description: 남은 자리 = capacity − confirmedCount. 0이면 정원이 찼다
+          example: 3
+        participantSummary:
+          $ref: "#/components/schemas/ScheduleDetailParticipantSummary"
+          description: 확정 참여자(개설자 포함) 요약
+        place:
+          $ref: "#/components/schemas/ScheduleDetailPlace"
+          description: 장소. 개설 시점의 값이다. 장소 정보가 나중에 바뀌어도 이 일정에는 개설 때 값이 그대로 온다
+        displayStatus:
+          type: string
+          description: |-
+            화면에 보여줄 상태. 서버가 일정 상태·모집 상태·시각을 합쳐 정한다. FE는 이 값만 보고 배지와 비활성 버튼 문구를 정한다.
+            RECRUITING: 모집 중. RECRUITMENT_CLOSED: 모집 마감(정원이 찼거나 시작 시각이 지났다).
+            COMPLETED: 완료(시작 + 12시간이 지났다). CANCELED: 일정 취소됨(개설자가 취소했다)
+          enum:
+          - CANCELED
+          - COMPLETED
+          - RECRUITMENT_CLOSED
+          - RECRUITING
+          example: RECRUITING
+        viewerRole:
+          type: string
+          description: |-
+            보는 사람의 역할. GUEST: 로그인하지 않았다(토큰이 없거나 틀렸다). HOST: 일정을 연 사람.
+            PARTICIPANT: 멤버로 참여 확정했다. NON_PARTICIPANT: 로그인했지만 참여하지 않았다(참여를 취소한 사람 포함)
+          enum:
+          - GUEST
+          - HOST
+          - PARTICIPANT
+          - NON_PARTICIPANT
+          example: NON_PARTICIPANT
+        availableActions:
+          type: array
+          description: |-
+            지금 누를 수 있는 동작. 들어 있는 동작의 버튼만 활성으로 그린다. 비어 있으면 누를 수 있는 버튼이 없다.
+            LOGIN_TO_JOIN: [참여하기]를 누르면 로그인 화면으로 보낸다(GUEST, 모집 중).
+            JOIN: [참여하기](NON_PARTICIPANT, 모집 중). CANCEL_PARTICIPATION: [참여 취소](PARTICIPANT, 모집 중·모집 마감).
+            CANCEL_SCHEDULE: [일정 취소](HOST, 취소·완료되지 않았고 시작 전)
+          example:
+          - JOIN
+          items:
+            type: string
+            enum:
+            - LOGIN_TO_JOIN
+            - JOIN
+            - CANCEL_PARTICIPATION
+            - CANCEL_SCHEDULE
+        cancellation:
+          $ref: "#/components/schemas/ScheduleDetailCancellation"
+          description: |-
+            일정 취소 정보. 개설자가 일정을 취소했으면(displayStatus = CANCELED) 온다. 보는 사람의 역할과 관계없이(GUEST 포함) 같다.
+            취소되지 않은 일정이면 null
+    ApiResponseListScheduleParticipant:
+      type: object
+      properties:
+        isSuccess:
+          type: boolean
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/ScheduleParticipant"
+        errors:
+          type: array
+          items:
+            $ref: "#/components/schemas/FieldError"
+    ScheduleParticipant:
+      type: object
+      description: 참여자 명단의 한 사람. 이름·이메일·생년월일·사용자 ID는 주지 않는다
+      properties:
+        nickname:
+          type: string
+          description: 닉네임. 탈퇴했으면 "탈퇴한 사용자"
+          example: 민트초코
+        profileImageUrl:
+          type: string
+          description: 프로필 사진 경로. 도메인 없이 경로만 온다. 탈퇴했으면 기본 이미지 경로
+          example: /images/profiles/0a1b2c3d-4e5f-6071-8293-a4b5c6d7e8f9.png
+        gender:
+          type: string
+          description: "성별. MALE 남자, FEMALE 여자. 탈퇴한 사람도 저장된 성별이 온다. 사용자 정보를 찾을 수 없\
+            으면 null"
+          enum:
+          - FEMALE
+          - MALE
+          example: FEMALE
+        ageGroup:
+          $ref: "#/components/schemas/ScheduleDetailAgeGroup"
+          description: 연령대. 탈퇴했거나 사용자 정보를 찾을 수 없으면 null
+        isHost:
+          type: boolean
+          description: 개설자면 true. 명단에서 개설자는 항상 맨 앞 한 명이다
+          example: true
+        isMe:
+          type: boolean
+          description: 보는 사람 본인이면 true. 개설자가 보면 개설자 항목이 isHost·isMe 모두 true다
+          example: false
+        withdrawn:
+          type: boolean
+          description: 탈퇴했거나 사용자 정보를 찾을 수 없으면 true. 화면에 탈퇴 표시를 붙일 때 쓴다
+          example: false
+    ApiResponseNextScheduleResponse:
+      type: object
+      properties:
+        isSuccess:
+          type: boolean
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: "#/components/schemas/NextScheduleResponse"
+        errors:
+          type: array
+          items:
+            $ref: "#/components/schemas/FieldError"
+    NextScheduleResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: 일정 ID. 배너를 누르면 이 값으로 일정 상세로 간다
+          example: 01a1c3d4-0000-7000-8000-000000000001
+        category:
+          $ref: "#/components/schemas/ScheduleCardCategory"
+          description: 활동
+        title:
+          type: string
+          description: 활동명(일정 제목)
+          example: 보드게임 같이 해요
+        regionName:
+          type: string
+          description: "지역 이름(시군구). 지역 정보를 찾을 수 없으면 빈 문자열이고, 그때는 지역을 표시하지 않는다"
+          example: 마포구
+        startAt:
+          type: string
+          format: date-time
+          description: "시작 일시. 한국 시간, 오프셋 없는 ISO-8601"
+          example: 2026-11-14T19:30:00
+        confirmedCount:
+          type: integer
+          format: int32
+          description: 확정 인원. 개설자를 포함한다. 사진보다 많으면 "+N"을 이 값으로 계산한다
+          example: 4
+        capacity:
+          type: integer
+          format: int32
+          description: 정원. 개설자를 포함한다
+          example: 6
+        remainingSeats:
+          type: integer
+          format: int32
+          description: 남은 자리 = capacity − confirmedCount. 0이면 정원이 찼다
+          example: 2
+        displayStatus:
+          type: string
+          description: |-
+            화면에 보여줄 상태. 서버가 일정 상태·모집 상태·시각을 합쳐 정한다. FE는 이 값만 보고 배지를 그린다.
+            이 API는 종료되지 않은 일정(시작 전과 진행 중)만 주므로 두 값만 온다.
+            RECRUITING: 모집 중. RECRUITMENT_CLOSED: 모집 마감(정원이 찼거나, 시작해 진행 중이다).
+            진행 중인 일정은 정원과 상관없이 RECRUITMENT_CLOSED다
+          enum:
+          - CANCELED
+          - COMPLETED
+          - RECRUITMENT_CLOSED
+          - RECRUITING
+          example: RECRUITING
+        createdAt:
+          type: string
+          format: date-time
+          description: "개설 일시. 한국 시간, 오프셋 없는 ISO-8601"
+          example: 2026-11-10T09:12:34.567
+        placeName:
+          type: string
+          description: 장소 이름. 개설 시점의 값이다
+          example: 보드게임카페 홍대점
+        durationType:
+          type: string
+          description: "예상 소요 시간. SHORT 1시간 내외(60분), NORMAL 2시간 내외(120분), LONG 3시간\
+            \ 이상(180분)"
+          enum:
+          - SHORT
+          - NORMAL
+          - LONG
+          example: NORMAL
+        participantProfileImageUrls:
+          type: array
+          description: |-
+            참여자 프로필 사진 경로. 도메인 없이 경로만 온다. 참여자 명단과 같은 순서(개설자 먼저 → 참여 일시 순)의 앞 3명이고,
+            개설자가 첫 번째다. 나도 빼지 않는다. 확정 인원이 3명보다 적으면 그 수만큼 온다(개설자가 있어 최소 1장).
+            탈퇴한 사람은 기본 이미지 경로가 온다
+          example:
+          - /images/profiles/a.png
+          - /images/default-profile.png
+          - /images/profiles/c.png
+          items:
+            type: string
+    ApiResponseListRegionResponse:
+      type: object
+      properties:
+        isSuccess:
+          type: boolean
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/RegionResponse"
+        errors:
+          type: array
+          items:
+            $ref: "#/components/schemas/FieldError"
+    RegionResponse:
+      type: object
+      properties:
+        code:
+          type: string
+          description: 지역 코드. 행정구역 시군구 코드 5자리 문자열이다
+          example: "11440"
+        name:
+          type: string
+          description: 화면에 보여줄 지역 이름. 시군구 이름이다
+          example: 마포구
+    ApiResponseListPlaceCandidateResponse:
+      type: object
+      properties:
+        isSuccess:
+          type: boolean
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/PlaceCandidateResponse"
+        errors:
+          type: array
+          items:
+            $ref: "#/components/schemas/FieldError"
+    PlaceCandidateResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: 장소 ID. 일정 개설 요청의 placeId로 보낸다
+          example: 01a1a2b3-0000-7000-8000-000000000001
+        name:
+          type: string
+          description: 장소명
+          example: 보드게임카페 홍대점
+        roadAddress:
+          type: string
+          description: 도로명주소. 없으면 지번주소다. 상세주소(층 등)는 들어 있지 않다
+          example: 서울특별시 마포구 와우산로 1
+        addressDetail:
+          type: string
+          description: 상세주소(층 등). 없으면 빈 문자열이다. 표시할 때 도로명주소 뒤에 붙인다
+          example: 2층
+        latitude:
+          type: number
+          description: 위도. WGS84 소수
+          example: 37.5512345
+        longitude:
+          type: number
+          description: 경도. WGS84 소수
+          example: 126.9212345
+        regionCode:
+          type: string
+          description: 장소가 속한 지역 코드. 지역 목록 API의 code와 같은 5자리 문자열이다
+          example: 11440
+    ApiResponseSignUpSessionResponse:
+      type: object
+      properties:
+        isSuccess:
+          type: boolean
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          $ref: "#/components/schemas/SignUpSessionResponse"
+        errors:
+          type: array
+          items:
+            $ref: "#/components/schemas/FieldError"
+    SignUpSessionResponse:
+      type: object
+      properties:
+        nickname:
+          type: string
+          description: 소셜에서 받아온 닉네임. 화면의 기본값으로 쓰고 사용자가 바꿀 수 있다. 소셜이 주지 않으면 비어 있다
+          example: 민트초코
+        profileImageUrl:
+          type: string
+          description: 소셜에서 받아온 프로필 사진. 기본 이미지였거나 받지 못하면 비어 있다
+          example: https://k.kakaocdn.net/dn/abc/profile.jpg
+    ActivityCategoryResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: 활동 ID. 다른 API에 활동을 넘길 때 이 값을 쓴다
+          example: 01a19cc6-3d80-7000-8000-000000000001
+        code:
+          type: string
+          description: 활동 코드. 화면에 보여줄 이름(name)이 바뀌어도 그대로인 식별자다
+          example: BOARD_GAME
+        name:
+          type: string
+          description: 화면에 보여줄 활동 이름
+          example: 보드게임
+    ApiResponseListActivityCategoryResponse:
+      type: object
+      properties:
+        isSuccess:
+          type: boolean
+        code:
+          type: string
+        message:
+          type: string
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/ActivityCategoryResponse"
+        errors:
+          type: array
+          items:
+            $ref: "#/components/schemas/FieldError"
+  securitySchemes:
+    bearerAuth:
+      type: http
+      description: |-
+        로그인·가입·재발급 응답 본문의 accessToken을 넣는다. Bearer는 빼고 토큰 값만 넣는다.
+        refresh token은 HttpOnly 쿠키라 여기에 넣지 않는다.
+      scheme: bearer
+      bearerFormat: JWT

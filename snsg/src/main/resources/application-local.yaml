@@ -1,0 +1,22 @@
+# 개발자 PC. 설정값은 snsg/.env에서 읽는다.
+spring:
+  config:
+    import: optional:file:.env[.properties]
+
+  jpa:
+    properties:
+      hibernate:
+        format_sql: true
+
+# 프로필 사진을 디스크(FILE_STORAGE_DIRECTORY)에 둔다. S3·CloudFront 설정이 없어도 뜬다.
+file-storage:
+  type: local
+
+logging:
+  level:
+    org.hibernate.SQL: debug
+
+# Swagger UI의 Try it out에서 쿠키를 함께 보낸다. 가입·재발급을 화면에서 그대로 시험할 수 있다.
+springdoc:
+  swagger-ui:
+    with-credentials: true
