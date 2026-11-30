@@ -8,6 +8,30 @@
 
 `docs/openapi.yaml`은 `OpenApiSpecTest`가 코드와 대조한다. 코드와 다르면 빌드가 실패하므로 **스펙이 코드보다 뒤처지지 않는다.** 이 문서는 빌드가 잡아주지 않으니 사람이 챙긴다.
 
+## 운영 반영 변경 사항 (1.1.0, 2026-11-30)
+
+이번 운영 릴리즈에서 바뀐 계약과 FE가 할 일이다. 자세한 내용은 각 절에 있다.
+
+**주소와 환경**
+
+| 항목 | 값 |
+| --- | --- |
+| 서비스(FE) 주소 | `https://shineunsigan.com`. `https://app.shineunsigan.com`은 같은 경로로 308 리다이렉트된다 |
+| API 주소 | `https://api.shineunsigan.com` (운영) |
+| dev 서버 | 없다. 지금까지 dev로 쓰던 서버가 운영이 됐다. 로컬 서버는 "로컬에서 서버 띄우기" 절 |
+| 데이터 | 운영 전환 때 테스트 회원·일정을 모두 지웠다. 장소·지역·활동만 남았다. 테스트하려면 카카오로 다시 가입한다 |
+| swagger-ui | 운영 서버에는 없다. 스펙은 저장소의 `docs/openapi.yaml`을 본다 |
+
+**FE가 해야 하는 것**
+
+- **소셜 로그인 실패 처리(필수).** 콜백이 실패하면 서버가 JSON을 띄우지 않고 `{FE_URL}/auth/callback?error=<코드>`로 보낸다. `/auth/callback` 화면이 `error` 쿼리를 받아 처리해야 한다. 처리하지 않으면 실패한 사용자가 콜백 화면에 멈춘다. 코드 여섯 가지와 화면 동작은 "로그인이 실패했을 때"(카카오 동의 취소는 `SOCIAL_LOGIN_CANCELED`).
+- **네이버 지도 도메인 등록.** 서비스 주소가 `shineunsigan.com`으로 바뀌었으므로 NCP Maps 애플리케이션의 웹 서비스 URL에 `https://shineunsigan.com`이 있어야 지도가 뜬다.
+
+**FE가 바꾸지 않아도 되는 것**
+
+- 로그아웃(`DELETE /api/v1/auth/tokens`)은 access token 없이 불러도 된다. 만료됐어도 재발급 없이 부르면 세션과 쿠키가 지워진다. 응답은 전과 같이 200 + 쿠키 만료다. credentials는 계속 포함한다. "로그아웃" 절.
+- 프로필 사진(가입 중·내 정보)은 서버가 저장 전에 위치·기기 정보 등 메타데이터를 지운다. 요청·응답 형식은 같다. 구조가 깨진 파일은 400 `INVALID_PROFILE_IMAGE`다(전에는 저장될 수 있었다). "가입"·"프로필 사진 업로드" 절.
+
 ## 스펙 보는 법
 
 - `docs/openapi.yaml`을 Swagger Editor·Postman 등에 넣어 본다.
