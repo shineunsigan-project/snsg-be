@@ -148,8 +148,10 @@
 
 ## 로그아웃
 
-`DELETE /api/admin/v1/auth/tokens` (access token + credentials 포함).
+`DELETE /api/admin/v1/auth/tokens` (credentials만 포함, access token 불필요).
 
+- access token 없이 부른다. `Authorization` 헤더가 없거나 access token이 만료됐어도 200이다. 로그아웃 전에 재발급하지 않는다.
+- credentials는 반드시 포함한다. 쿠키가 따라가야 서버가 세션을 지우고, 응답의 만료 쿠키가 이 브라우저에 남은 `adminRefreshToken`을 지운다. 공용 PC에서 로그아웃한 뒤 다른 사람이 어드민 앱을 열어도 앞 사람으로 재발급되지 않는다.
 - 이 기기의 세션만 끝내고 `adminRefreshToken` 쿠키를 만료시킨다(`Max-Age=0`). 다른 기기의 로그인은 유지된다.
 - 쿠키가 없거나 이미 끝난 세션이어도 200이다. 다시 보내도 안전하다.
 - 응답과 상관없이 메모리의 access token을 버리고 로그인 화면으로 보낸다. 이미 발급된 access token은 만료(30분)까지 유효하므로 반드시 버린다.
@@ -535,7 +537,7 @@ MANUAL로 등록한 장소가 나중에 적재로 새 후보로 잡히면, 같�
 | 로그인 (제출) | `POST /api/admin/v1/auth/login` (credentials 포함) | 200이면 access token 저장 후 내 정보 → 첫 화면. 401 `INVALID_ADMIN_CREDENTIALS`·`ADMIN_LOGIN_LOCKED`, 403 `ADMIN_PENDING_APPROVAL`·`ADMIN_REJECTED`·`ADMIN_SUSPENDED`는 위 에러 표대로 안내 | 된다. 다만 실패도 잠금 횟수에 들어가므로 응답 전까지 버튼을 막는다 |
 | 가입 신청 (제출) | `POST /api/admin/v1/auth/signup` | 201이면 승인 대기 안내 후 로그인 화면. 400이면 필드별 문구. 409면 다른 아이디 안내 | 성공한 요청을 다시 보내면 409 `DUPLICATED_LOGIN_ID`다. 응답 전까지 버튼을 막는다 |
 | 공통 헤더 (진입·재발급 뒤) | `GET /api/admin/v1/admins/me` | 이름·소속팀을 그리고 `role`이 `MASTER`면 MASTER 전용 메뉴를 보인다. 401이면 재발급 후 한 번 다시 | 된다(조회만 한다) |
-| 로그아웃 | `DELETE /api/admin/v1/auth/tokens` (access token + credentials 포함) | 응답과 무관하게 토큰을 버리고 로그인 화면 | 된다 |
+| 로그아웃 | `DELETE /api/admin/v1/auth/tokens` (credentials만 포함, access token 불필요. 만료됐어도 재발급 없이 부른다) | 응답과 무관하게 토큰을 버리고 로그인 화면. 응답이 남은 쿠키를 지운다 | 된다 |
 | 가입 승인 관리 (MASTER, 진입·탭 전환) | `GET /api/admin/v1/admins?status=…` | 행마다 상태와 버튼을 그린다(가입 승인 관리 절의 상태 표). `nextCursor`가 있으면 더 보기에서 `cursor`를 붙여 부른다. 403 `MASTER_ONLY`면 MASTER 메뉴를 숨긴다 | 된다(조회만 한다) |
 | 가입 승인 관리 [승인] | `POST /api/admin/v1/admins/{adminId}/approval` | 성공이든 실패든 목록을 다시 부른다. 409 `ADMIN_STATUS_CONFLICT`·404 `ADMIN_NOT_FOUND`면 목록을 다시 불러 지금 상태를 그린다 | 성공한 요청을 다시 보내면 409 `ADMIN_STATUS_CONFLICT`다. 응답 전까지 버튼을 막고, 409면 목록을 다시 부른다 |
 | 가입 승인 관리 [거절] | `POST /api/admin/v1/admins/{adminId}/rejection` | 되돌릴 수 없으므로 확인 팝업을 띄운 뒤 부른다. 이후 처리는 [승인]과 같다 | [승인]과 같다 |

@@ -7,14 +7,12 @@ import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.Base64;
 import java.util.Set;
-import java.util.UUID;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseCookie;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.CookieValue;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -206,17 +204,18 @@ public class AuthController {
                 .body(ApiResponse.success(TokenResponse.from(result)));
     }
 
+    @SecurityRequirements
     @DeleteMapping("/tokens")
     @Operation(summary = "로그아웃",
             description = """
                     refreshToken 쿠키가 가리키는 이 기기의 세션만 끝내고 쿠키를 만료시킨다. 다른 기기의 로그인은 유지된다.
-                    쿠키를 읽으므로 credentials를 포함해 호출한다.
+                    access token 없이 부른다. access token이 만료됐어도 그대로 부르면 되고, 로그아웃 전에 재발급하지 않는다.
+                    쿠키를 읽으므로 credentials를 반드시 포함해 호출한다.
                     쿠키가 없거나 이미 끝난 세션이어도 200이다. 다시 호출해도 안전하다.
                     이미 발급된 access token은 만료까지 유효하므로 클라이언트에서 버린다.""")
     public ResponseEntity<ApiResponse<Void>> logout(
-            @AuthenticationPrincipal UUID userId,
             @CookieValue(value = AuthCookieFactory.REFRESH_TOKEN, required = false) String refreshToken) {
-        reissueTokenFacade.logout(userId, refreshToken);
+        reissueTokenFacade.logout(refreshToken);
 
         return ResponseEntity.ok()
                 .header(HttpHeaders.SET_COOKIE, cookieFactory.expired(AuthCookieFactory.REFRESH_TOKEN).toString())

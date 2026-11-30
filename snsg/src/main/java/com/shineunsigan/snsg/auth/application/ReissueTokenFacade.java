@@ -1,5 +1,6 @@
 package com.shineunsigan.snsg.auth.application;
 
+import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.stereotype.Service;
@@ -50,23 +51,31 @@ public class ReissueTokenFacade {
     /**
      * refresh token이 가리키는 이 기기의 세션만 지운다. 다른 기기의 로그인은 유지된다.
      * <p>
-     * 쿠키가 없거나 해석할 수 없거나 다른 사용자의 것이면 아무것도 지우지 않고 끝낸다.
+     * access token 없이 부른다(만료됐어도 로그아웃할 수 있어야 한다). 누구의 어느 세션인지는 refresh token만으로 정하고,
+     * 저장된 해시와 맞을 때만 지운다. 회전된 옛 토큰이나 이미 끝난 세션의 토큰으로는 지금 세션을 지우지 못한다.
+     * <p>
+     * 쿠키가 없거나 해석할 수 없거나 저장된 값과 맞지 않으면 아무것도 지우지 않고 끝낸다.
      * 로그아웃은 재시도해도 안전해야 하고, 남의 세션을 지워서는 안 된다.
      */
-    public void logout(UUID userId, String refreshToken) {
+    public void logout(String refreshToken) {
         if (refreshToken == null || refreshToken.isBlank()) {
             return;
         }
-        RefreshTokenClaims claims;
+        parseForLogout(refreshToken)
+                .filter(claims -> isStoredSession(claims, refreshToken))
+                .ifPresent(claims -> refreshTokenStorePort.delete(claims.userId(), claims.sessionId()));
+    }
+
+    private Optional<RefreshTokenClaims> parseForLogout(String refreshToken) {
         try {
-            claims = tokenPort.parseRefreshToken(refreshToken);
+            return Optional.of(tokenPort.parseRefreshToken(refreshToken));
         } catch (BusinessException exception) {
-            return;
+            return Optional.empty();
         }
-        if (!claims.userId().equals(userId)) {
-            return;
-        }
-        refreshTokenStorePort.delete(userId, claims.sessionId());
+    }
+
+    private boolean isStoredSession(RefreshTokenClaims claims, String refreshToken) {
+        return refreshTokenStorePort.matches(claims.userId(), claims.sessionId(), refreshToken);
     }
 
     private RefreshTokenClaims parseRefreshToken(String refreshToken) {

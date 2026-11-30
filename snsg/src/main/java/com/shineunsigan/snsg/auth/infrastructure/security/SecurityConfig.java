@@ -16,8 +16,8 @@ import lombok.RequiredArgsConstructor;
 /**
  * 공개 경로는 여기에만 적는다. API를 만들 때 <b>HTTP 메서드와 경로를 정확히</b> 지정해 하나씩 연다.
  * {@code /api/v1/auth/**}처럼 prefix 전체를 열면 안 된다.
- * 예로 {@code POST /api/v1/auth/tokens}(재발급)는 공개지만
- * {@code DELETE /api/v1/auth/tokens}(로그아웃)는 인증이 필요하다. 경로가 같고 메서드만 다르다.
+ * 예로 {@code POST /api/v1/auth/tokens}(재발급)와 {@code DELETE /api/v1/auth/tokens}(로그아웃)는 메서드마다 따로 연다.
+ * 로그아웃은 access token이 만료된 뒤에도 refresh 세션과 쿠키를 지울 수 있어야 해서 공개이고, 세션은 refresh 쿠키만으로 정한다.
  * <p>
  * matcher가 없어 어드민 체인({@code /api/admin/**}, 먼저 적용된다)이 받지 않은 모든 요청에 적용된다.
  */
@@ -55,6 +55,8 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/v1/users/nickname-availability").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/v1/auth/signup", "/api/v1/auth/signup/profile-image",
                                 "/api/v1/auth/tokens").permitAll()
+                        // 로그아웃. access token이 만료돼도 refresh 세션과 쿠키를 지울 수 있게 연다
+                        .requestMatchers(HttpMethod.DELETE, "/api/v1/auth/tokens").permitAll()
                         // 카카오가 호출한다. 인증 대신 어드민 키로 발신자를 확인한다
                         .requestMatchers(HttpMethod.POST, "/webhooks/kakao/unlink").permitAll()
                         .requestMatchers("/images/**").permitAll()

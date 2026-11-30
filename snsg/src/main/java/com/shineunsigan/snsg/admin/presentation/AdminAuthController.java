@@ -1,11 +1,8 @@
 package com.shineunsigan.snsg.admin.presentation;
 
-import java.util.UUID;
-
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.CookieValue;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -123,22 +120,20 @@ public class AdminAuthController {
                 .body(ApiResponse.success(AdminTokenResponse.from(result)));
     }
 
+    @SecurityRequirements
     @DeleteMapping("/tokens")
     @Operation(summary = "어드민 로그아웃",
             description = """
                     adminRefreshToken 쿠키가 가리키는 이 기기의 세션만 끝내고 쿠키를 만료시킨다. 다른 기기의 로그인은 유지된다.
-                    쿠키를 읽으므로 credentials를 포함해 호출한다.
+                    access token 없이 부른다. access token이 만료됐어도 그대로 부르면 되고, 로그아웃 전에 재발급하지 않는다.
+                    쿠키를 읽으므로 credentials를 반드시 포함해 호출한다. 응답이 이 브라우저에 남은 쿠키를 지운다.
                     쿠키가 없거나 이미 끝난 세션이어도 200이다. 다시 호출해도 안전하다.
                     이미 발급된 access token은 만료까지 유효하므로 클라이언트에서 버린다.""")
-    @ApiResponses({
-            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200",
-                    description = "로그아웃 완료. adminRefreshToken 쿠키를 만료시키는 Set-Cookie가 함께 나간다"),
-            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401",
-                    description = "UNAUTHENTICATED: access token이 없거나 만료·무효. 토큰을 버리고 로그인 화면으로 간다")})
+    @ApiResponses(@io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200",
+            description = "로그아웃 완료. adminRefreshToken 쿠키를 만료시키는 Set-Cookie가 함께 나간다"))
     public ResponseEntity<ApiResponse<Void>> logout(
-            @AuthenticationPrincipal UUID adminId,
             @CookieValue(value = AdminCookieFactory.REFRESH_TOKEN, required = false) String refreshToken) {
-        adminReissueTokenFacade.logout(adminId, refreshToken);
+        adminReissueTokenFacade.logout(refreshToken);
 
         return ResponseEntity.ok()
                 .header(HttpHeaders.SET_COOKIE, cookieFactory.expiredRefreshToken().toString())
