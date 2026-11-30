@@ -373,6 +373,12 @@ SHI-211에서 사용자와 합의했다.
 - **DB·API 응답의 사진 값은 모드와 관계없이 `/images/profiles/<소문자 UUID>.<png|jpg>`다.** S3 키는 앞 슬래시를 뺀 `images/profiles/...`라 CloudFront 주소의 경로와 같다. S3 모드에서는 서버의 `GET /images/profiles/{fileName}`이 형식(`ProfileImage.isUploadedPath`)을 확인한 뒤 CloudFront 주소로 302 리다이렉트하고, 형식 밖이면 404다. S3에 파일이 있는지는 보지 않는다. CloudFront 절대 주소를 DB·응답에 넣지 않는다.
   - 302로 둔다. 301은 브라우저가 영구 저장해 CDN 주소를 바꿀 때 되돌릴 수 없다.
 - **캐시는 하루다**(S3 객체 `Cache-Control: public, max-age=86400`, 리다이렉트 응답도 같다). 파일명이 난수라 내용은 바뀌지 않지만, 지운 얼굴 사진이 CloudFront·브라우저에 남는 기간을 줄이려고 짧게 두고 `immutable`을 붙이지 않는다. 사용자 결정 "캐시 기간을 짧게"(SHI-211). CloudFront 캐시 정책(관리형 `CachingOptimized`)은 원본 `Cache-Control`을 따른다.
+- **올린 사진은 위치·기기 정보 등 메타데이터를 지운 바이트로 저장한다**(SHI-226, 운영 배포 전 개인정보 수정). `UploadProfileImageFacade`가 `ProfileImage.detect` → `stripMetadata` → `FileStoragePort.store` 순서로 부른다. 가입 중 업로드도 이 facade를 지난다.
+  - 디코드·재인코딩 없이 바이트 단위로 지운다(무손실, 새 라이브러리 없음). 재인코딩은 화질 저하·ICC 손실·CMYK JPEG 거부가 있어 쓰지 않았다.
+  - 지울 것이 아니라 **남길 것을 고른다**(허용 목록). JPEG는 `JpegMetadataStripper`, PNG는 `PngMetadataStripper`의 javadoc에 목록이 있다. 목록 밖 세그먼트·청크와 JPEG 첫 EOI·PNG IEND 뒤의 바이트는 버린다.
+  - JPEG는 원본 EXIF Orientation이 2~8이면 그 값 하나만 든 최소 EXIF로 다시 넣는다. 브라우저가 이 값으로 세로 사진을 세운다. EXIF를 읽을 수 없으면 EXIF 없이 받는다. PNG는 회전 정보를 남기지 않는다.
+  - 구조가 깨진 파일(길이가 파일 끝을 넘음, SOS·EOI·IHDR·IEND 없음, 마커 자리에 `FF`가 아닌 바이트)은 400 `INVALID_PROFILE_IMAGE`이고 저장소를 부르지 않는다.
+  - 받아들인 한계(SHI-226 리뷰에서 반영하지 않음): 목적은 사용자가 모르고 올린 메타데이터의 노출을 막는 것이고, 업로더 본인이 일부러 숨긴 데이터는 대상이 아니다. 그래서 남기는 세그먼트(JFIF·ICC·Adobe, PNG 허용 청크) 안이나 JPEG EOI 앞에 숨긴 데이터는 막지 않고, PNG의 IDAT 유무·IHDR 길이·CRC는 검증하지 않는다. 세그먼트 사이에 패딩 바이트가 낀 비표준 JPEG는 거부되고, PNG의 HDR 색 청크(cICP 등)는 허용 목록 밖이라 지워진다.
 - 사진 삭제는 커밋 뒤 이벤트로 한다(이벤트 절, `ProfileImageCleanupListener` → `FileStoragePort.delete`). 형식 밖 값이면 저장소를 부르지 않는다(이벤트 절 "지울 대상이 사용자가 보낸 값에서 왔으면").
 - **업로드 실패는 `error`, 삭제 실패는 `warn`으로 남긴다.** `BusinessException`은 원인을 싣지 않고 전역 예외 처리도 로그를 남기지 않아, 저장소 예외를 `PROFILE_IMAGE_STORE_FAILED`로 바꾸는 자리에서 버킷·키·예외(스택)를 남긴다. 파일 내용과 자격 증명은 남기지 않는다. 업로드 실패는 사용자에게 500이 나가고 기능이 막힌 상태라 `error`, 삭제 실패는 이미 끝난 요청의 뒷정리라 `warn`이다(`S3FileStorageAdapter`).
 - 자격 증명은 AWS SDK 기본 체인(`DefaultCredentialsProvider`)만 쓴다. 키를 설정으로 받지 않는다. dev·prod는 ECS task role이 `images/profiles/*`의 `s3:PutObject`·`s3:DeleteObject`를 가져야 한다. task role은 IAM 권한자가 만든다(사용자 합의). task definition에 `taskRoleArn`이 생기기 전에는 dev에 S3 모드 버전을 배포하지 않는다.
