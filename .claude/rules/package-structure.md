@@ -350,7 +350,8 @@ API 형식(커서·size·`nextCursor`)은 `.claude/rules/api.md` 목록 절. 여
 
 예: 상가정보 API(`place/infrastructure/client/SemasPlaceSourceAdapter`).
 
-- 시간 초과는 config 빈이 request factory에 걸어 완성한 `RestClient`를 만들고, adapter는 그 `RestClient`를 주입받는다(`SemasClientConfig.semasRestClient`). adapter 생성자에서 builder에 request factory를 걸지 않는다. 테스트의 목 서버가 덮인다(`.claude/rules/testing.md`).
+- 시간 초과는 config 빈이 request factory에 걸어 완성한 `RestClient`를 만들고, adapter는 그 `RestClient`를 주입받는다(`SemasClientConfig.semasRestClient`, 카카오는 `KakaoClientConfig.kakaoRestClient`가 연결·응답 시간 초과를 `oauth.kakao.connect-timeout`·`read-timeout`에서 따로 읽는다, SHI-223). adapter 생성자에서 builder에 request factory를 걸지 않는다. 테스트의 목 서버가 덮인다(`.claude/rules/testing.md`).
+  - `RestClient` 빈이 여럿이라 adapter는 생성자 파라미터 이름을 빈 이름과 같게 두어 고른다(`RestClient semasRestClient`, `RestClient kakaoRestClient`).
   - SDK 클라이언트도 같다. config 빈이 시간 초과를 건 클라이언트를 만들고 adapter는 주입받는다. 예: `S3StorageConfig.s3Client`가 HTTP 클라이언트의 연결·응답 시간 초과와 재시도를 포함한 호출 전체 시간 초과(`apiCallTimeout`)를 `file-storage.s3.*`에서 읽어 건다(SHI-211).
 - **AWS SDK의 HTTP 클라이언트는 `url-connection-client`만 쓰고 `apache5-client`·`apache-client`·`netty-nio-client`를 뺀다**(`snsg/build.gradle`의 `software.amazon.awssdk:s3` exclude).
   - 증상: SDK를 넣자 카카오 연동의 자동 설정 `RestClient.Builder`가 HttpComponents로 바뀌고, httpclient5가 Boot가 관리하는 버전으로 내려가 SDK가 기대한 버전과 어긋났다(SHI-211).
