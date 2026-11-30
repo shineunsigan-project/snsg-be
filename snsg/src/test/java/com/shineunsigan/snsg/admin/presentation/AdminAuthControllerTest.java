@@ -18,12 +18,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import java.time.Duration;
 import java.time.Instant;
-import java.util.List;
-import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -37,8 +34,6 @@ import org.springframework.context.annotation.FilterType;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -79,11 +74,6 @@ class AdminAuthControllerTest {
 
     @MockitoBean
     private AdminReissueTokenFacade adminReissueTokenFacade;
-
-    @AfterEach
-    void clearContext() {
-        SecurityContextHolder.clearContext();
-    }
 
     @Nested
     @DisplayName("가입 신청")
@@ -237,10 +227,6 @@ class AdminAuthControllerTest {
     @Test
     @DisplayName("로그아웃은 200이고 같은 Path의 만료된 adminRefreshToken 쿠키를 준다")
     void logout() throws Exception {
-        UUID adminId = UUID.randomUUID();
-        SecurityContextHolder.getContext()
-                .setAuthentication(new UsernamePasswordAuthenticationToken(adminId, null, List.of()));
-
         mockMvc.perform(delete("/api/admin/v1/auth/tokens")
                         .cookie(new Cookie(AdminCookieFactory.REFRESH_TOKEN, "refresh")))
                 .andExpect(status().isOk())
@@ -251,7 +237,7 @@ class AdminAuthControllerTest {
                         containsString("Path=/api/admin/v1/auth"),
                         not(containsString("adminRefreshToken=refresh")))));
 
-        verify(adminReissueTokenFacade).logout(adminId, "refresh");
+        verify(adminReissueTokenFacade).logout("refresh");
     }
 
     private long maxAge(String setCookie) {

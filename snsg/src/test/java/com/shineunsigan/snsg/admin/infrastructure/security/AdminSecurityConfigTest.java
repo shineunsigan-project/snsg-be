@@ -1,6 +1,8 @@
 package com.shineunsigan.snsg.admin.infrastructure.security;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.allOf;
+import static org.hamcrest.Matchers.containsString;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -10,6 +12,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -35,6 +38,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
@@ -99,6 +103,7 @@ import jakarta.servlet.http.Cookie;
 class AdminSecurityConfigTest {
 
     private static final String ADMIN_ME = "/api/admin/v1/admins/me";
+    private static final String ADMIN_LOGOUT = "/api/admin/v1/auth/tokens";
     private static final String USER_ME = "/api/v1/users/me";
     private static final String USER_TOKEN = "user-access-token";
     private static final String ADMIN_TOKEN = "admin-access-token";
@@ -192,12 +197,47 @@ class AdminSecurityConfigTest {
     }
 
     @Test
-    @DisplayName("토큰 없이 내 정보·로그아웃·없는 어드민 경로는 401 UNAUTHENTICATED")
+    @DisplayName("access token 없이 로그아웃하면 200이고 adminRefreshToken 쿠키를 만료시키며 쿠키 값을 로그아웃 흐름에 넘긴다")
+    void logoutWithoutAccessToken() throws Exception {
+        assertLoggedOut(mockMvc.perform(delete(ADMIN_LOGOUT)
+                .cookie(new Cookie(AdminCookieFactory.REFRESH_TOKEN, "refresh"))));
+    }
+
+    @Test
+    @DisplayName("무효한 access token으로 로그아웃해도 200이고 adminRefreshToken 쿠키를 만료시키며 쿠키 값을 넘긴다")
+    void logoutWithInvalidAccessToken() throws Exception {
+        when(adminTokenPort.parseAdminId("expired-token"))
+                .thenThrow(new BusinessException(AdminErrorCode.INVALID_ADMIN_ACCESS_TOKEN));
+
+        assertLoggedOut(mockMvc.perform(delete(ADMIN_LOGOUT)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer expired-token")
+                .cookie(new Cookie(AdminCookieFactory.REFRESH_TOKEN, "refresh"))));
+    }
+
+    @Test
+    @DisplayName("승인 상태가 아닌 어드민의 access token으로 로그아웃해도 200이고 쿠키 값을 넘긴다")
+    void logoutWithNotApprovedAdminToken() throws Exception {
+        when(adminQueryService.findApprovedRole(ADMIN_ID)).thenReturn(Optional.empty());
+
+        assertLoggedOut(mockMvc.perform(delete(ADMIN_LOGOUT)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN)
+                .cookie(new Cookie(AdminCookieFactory.REFRESH_TOKEN, "refresh"))));
+    }
+
+    private void assertLoggedOut(ResultActions result) throws Exception {
+        result.andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.SET_COOKIE, allOf(
+                        containsString("adminRefreshToken="),
+                        containsString("Max-Age=0"),
+                        containsString("Path=/api/admin/v1/auth"))));
+
+        verify(adminReissueTokenFacade).logout("refresh");
+    }
+
+    @Test
+    @DisplayName("토큰 없이 내 정보·없는 어드민 경로는 401 UNAUTHENTICATED")
     void protectedAdminEndpointsWithoutToken() throws Exception {
         mockMvc.perform(get(ADMIN_ME))
-                .andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.code").value("UNAUTHENTICATED"));
-        mockMvc.perform(delete("/api/admin/v1/auth/tokens"))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("UNAUTHENTICATED"));
         mockMvc.perform(get("/api/admin/v1/anything"))

@@ -1,6 +1,7 @@
 package com.shineunsigan.snsg.admin.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -159,21 +160,24 @@ class AdminReissueTokenFacadeTest {
     class Logout {
 
         @Test
-        @DisplayName("쿠키의 세션이 요청자의 것이면 그 세션 하나만 지운다")
+        @DisplayName("쿠키가 저장된 값과 맞으면 그 쿠키가 가리키는 세션 하나만 지운다")
         void deleteOwnSession() {
             when(adminTokenPort.parseRefreshToken(REFRESH_TOKEN)).thenReturn(CLAIMS);
+            when(adminRefreshTokenStorePort.matches(ADMIN_ID, SESSION_ID, REFRESH_TOKEN)).thenReturn(true);
 
-            facade.logout(ADMIN_ID, REFRESH_TOKEN);
+            facade.logout(REFRESH_TOKEN);
 
+            verify(adminRefreshTokenStorePort).matches(ADMIN_ID, SESSION_ID, REFRESH_TOKEN);
             verify(adminRefreshTokenStorePort).delete(ADMIN_ID, SESSION_ID);
             verify(adminRefreshTokenStorePort, never()).deleteAll(any());
         }
 
         @Test
-        @DisplayName("쿠키가 없으면 아무것도 지우지 않는다")
+        @DisplayName("쿠키가 없거나 비어 있거나 공백이면 아무것도 지우지 않는다")
         void noCookie() {
-            facade.logout(ADMIN_ID, null);
-            facade.logout(ADMIN_ID, " ");
+            assertThatCode(() -> facade.logout(null)).doesNotThrowAnyException();
+            assertThatCode(() -> facade.logout("")).doesNotThrowAnyException();
+            assertThatCode(() -> facade.logout(" ")).doesNotThrowAnyException();
 
             verifyNoInteractions(adminTokenPort, adminRefreshTokenStorePort);
         }
@@ -184,19 +188,21 @@ class AdminReissueTokenFacadeTest {
             when(adminTokenPort.parseRefreshToken(REFRESH_TOKEN))
                     .thenThrow(new BusinessException(AdminErrorCode.INVALID_ADMIN_REFRESH_TOKEN));
 
-            facade.logout(ADMIN_ID, REFRESH_TOKEN);
+            assertThatCode(() -> facade.logout(REFRESH_TOKEN)).doesNotThrowAnyException();
 
             verifyNoInteractions(adminRefreshTokenStorePort);
         }
 
         @Test
-        @DisplayName("다른 어드민의 토큰이면 아무것도 지우지 않는다")
-        void otherAdminsToken() {
+        @DisplayName("해석은 되지만 저장된 값과 맞지 않으면(회전된 옛 토큰·로그아웃된 세션) 아무것도 지우지 않는다")
+        void mismatchedToken() {
             when(adminTokenPort.parseRefreshToken(REFRESH_TOKEN)).thenReturn(CLAIMS);
+            when(adminRefreshTokenStorePort.matches(ADMIN_ID, SESSION_ID, REFRESH_TOKEN)).thenReturn(false);
 
-            facade.logout(UUID.randomUUID(), REFRESH_TOKEN);
+            assertThatCode(() -> facade.logout(REFRESH_TOKEN)).doesNotThrowAnyException();
 
-            verifyNoInteractions(adminRefreshTokenStorePort);
+            verify(adminRefreshTokenStorePort, never()).delete(any(), any());
+            verify(adminRefreshTokenStorePort, never()).deleteAll(any());
         }
     }
 }

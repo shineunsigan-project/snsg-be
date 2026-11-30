@@ -17,8 +17,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import java.util.UUID;
-
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -26,8 +24,6 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
@@ -502,33 +498,23 @@ class AuthControllerTest {
     }
 
     @Test
-    @DisplayName("로그아웃은 인증된 사용자와 refresh 쿠키로 이 기기의 세션을 지우고 쿠키를 만료시킨다")
+    @DisplayName("로그아웃은 refresh 쿠키로 이 기기의 세션을 지우고 쿠키를 만료시킨다")
     void logout() throws Exception {
-        UUID userId = UUID.randomUUID();
-        SecurityContextHolder.getContext()
-                .setAuthentication(new UsernamePasswordAuthenticationToken(userId, null, java.util.List.of()));
-
         mockMvc.perform(delete("/api/v1/auth/tokens").cookie(new Cookie(AuthCookieFactory.REFRESH_TOKEN, REFRESH_TOKEN)))
                 .andExpect(status().isOk())
                 .andExpect(cookie().maxAge(AuthCookieFactory.REFRESH_TOKEN, 0));
 
-        verify(reissueTokenFacade).logout(userId, REFRESH_TOKEN);
-        SecurityContextHolder.clearContext();
+        verify(reissueTokenFacade).logout(REFRESH_TOKEN);
     }
 
     @Test
     @DisplayName("refresh 쿠키가 없어도 로그아웃은 200이고 쿠키를 만료시킨다")
     void logoutWithoutCookie() throws Exception {
-        UUID userId = UUID.randomUUID();
-        SecurityContextHolder.getContext()
-                .setAuthentication(new UsernamePasswordAuthenticationToken(userId, null, java.util.List.of()));
-
         mockMvc.perform(delete("/api/v1/auth/tokens"))
                 .andExpect(status().isOk())
                 .andExpect(cookie().maxAge(AuthCookieFactory.REFRESH_TOKEN, 0));
 
-        verify(reissueTokenFacade).logout(userId, null);
-        SecurityContextHolder.clearContext();
+        verify(reissueTokenFacade).logout(null);
     }
 
     private ResultActions signUp(String body) throws Exception {

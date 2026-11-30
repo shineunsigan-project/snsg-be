@@ -224,9 +224,10 @@ fetch(url, { credentials: 'include' })   // axios면 withCredentials: true
 
 ### 로그아웃
 
-`DELETE /api/v1/auth/tokens`를 access token으로 호출한다. **이 기기의 로그인만 끝난다.** refreshToken 쿠키가 가리키는 세션이 서버에서 지워지고 쿠키가 만료된다. 다른 기기(브라우저)의 로그인은 유지된다.
+`DELETE /api/v1/auth/tokens`를 호출한다. **이 기기의 로그인만 끝난다.** refreshToken 쿠키가 가리키는 세션이 서버에서 지워지고 쿠키가 만료된다. 다른 기기(브라우저)의 로그인은 유지된다.
 
-- 쿠키를 읽으므로 credentials를 포함해 호출한다(공통 규칙). 쿠키 없이 불러도 200이지만 그때는 서버 세션이 지워지지 않고 14일 뒤 만료된다.
+- access token 없이 부른다. `Authorization` 헤더가 없거나 access token이 만료됐어도 200이다. 로그아웃 전에 재발급하지 않는다.
+- 쿠키를 읽으므로 credentials를 반드시 포함해 호출한다(공통 규칙). 쿠키 없이 불러도 200이지만 그때는 서버 세션이 지워지지 않고 14일 뒤 만료된다.
 - 쿠키가 없거나 이미 끝난 세션이어도 200이다. 다시 호출해도 안전하다.
 - 이미 발급된 access token은 만료(최대 30분)까지 유효하므로 클라이언트에서 버린다.
 
@@ -1112,7 +1113,7 @@ fetch(url, { credentials: 'include' })   // axios면 withCredentials: true
 | 프로필 수정 (닉네임 칸을 벗어날 때) | `GET /api/v1/users/nickname-availability` (access token 포함) | 위와 같다. 본인의 현재 닉네임은 `true`로 온다. 변경 제한(14일)은 이 API가 보지 않는다 |
 | 프로필 수정 (사진 변경) | `POST /api/v1/users/me/profile-image` | 받은 경로를 미리보기에 쓰고 저장 요청의 `profileImageUrl`에 넣는다. 이 호출만으로는 프로필이 바뀌지 않는다 |
 | 프로필 수정 (저장) | `PATCH /api/v1/users/me` | 200이면 응답으로 화면을 갱신. 400 `INVALID_REQUEST`면 `errors`의 필드별 문구 표시. 409 `DUPLICATED_NICKNAME`이면 다른 닉네임 안내, `NICKNAME_CHANGE_RESTRICTED`면 바꿀 수 있는 날짜 안내 |
-| 설정 · 로그아웃 | `DELETE /api/v1/auth/tokens` | 응답과 무관하게 메모리의 토큰을 버리고 로그인 화면 |
+| 설정 · 로그아웃 | `DELETE /api/v1/auth/tokens` (credentials만 포함, access token 불필요. 만료됐어도 재발급 없이 부른다) | 응답과 무관하게 메모리의 토큰을 버리고 로그인 화면 |
 | 회원 탈퇴 ([회원 탈퇴], MY-04) | `GET /api/v1/users/me/withdrawal-eligibility` | `withdrawable`이 false면 탈퇴 불가 팝업에 `availableAt`을 안내. true면 재확인 팝업 |
 | 회원 탈퇴 (재확인 팝업 확인, MY-04) | `DELETE /api/v1/users/me` (credentials 포함) | 200이면 토큰을 버리고 로그인 전 화면. 쿠키는 응답이 만료시키므로 로그아웃을 부르지 않는다. 409 `WITHDRAWAL_BLOCKED`면 `message`를 보여주고 가능 시각을 다시 받아 안내. 404 `USER_NOT_FOUND`면 이미 탈퇴한 것이므로 200과 같이 처리. 응답 전까지 버튼을 막는다 |
 | 일정 목록 (지역 필터) | `GET /api/v1/regions` | 받은 순서대로 필터를 그린다 |

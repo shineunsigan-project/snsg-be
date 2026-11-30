@@ -45,7 +45,7 @@ paths:
 - 인증 주체는 `@AuthenticationPrincipal UUID userId`로 받는다. 인증 필터가 principal에 userId(UUID)를 넣는다.
   - 공개 경로(토큰 없이 호출하는 엔드포인트)에서는 principal이 `"anonymousUser"`라 null이 들어온다. 타입이 맞지 않아도 예외 없이 null이므로 공개 경로에서는 쓰지 않는다.
   - 예외는 **선택 인증 API**다. 공개 경로지만 토큰이 있으면 응답이 달라진다. 이때만 받아서 쓰고, 유효한 토큰이면 userId, 토큰이 없거나 틀리거나 만료됐으면 null이다. null은 익명으로 다룬다. 인증 필터가 틀린 토큰도 그냥 통과시키므로 **틀린 토큰은 401이 아니라 익명**이 된다. 예: `UserController`의 닉네임 사용 가능 여부(토큰이 있으면 본인의 현재 닉네임을 사용 가능으로 본다), `ScheduleController`의 일정 상세(토큰이 있으면 보는 사람의 역할과 버튼이 달라진다).
-  - 토큰 없이 호출하는 엔드포인트는 `SecurityConfig`에서 HTTP 메서드와 경로를 정확히 지정해 연다. `/api/v1/auth/**`처럼 prefix 전체를 열면 같은 prefix에 생긴 인증 필요 API까지 열린다. 우리 API에서는 `POST /api/v1/auth/tokens`(재발급)가 공개이고 `DELETE /api/v1/auth/tokens`(로그아웃)는 인증이 필요하다. 경로가 같고 메서드만 다르므로 경로만 지정하면 로그아웃·탈퇴가 열린다.
+  - 토큰 없이 호출하는 엔드포인트는 `SecurityConfig`에서 HTTP 메서드와 경로를 정확히 지정해 연다. `/api/v1/auth/**`처럼 prefix 전체를 열면 같은 prefix에 생긴 인증 필요 API까지 열린다. 우리 API에서는 `POST /api/v1/auth/tokens`(재발급)와 `DELETE /api/v1/auth/tokens`(로그아웃)가 공개인데, 둘도 메서드마다 매처를 따로 둔다(SHI-225). 경로만 지정하면 그 경로에 나중에 생기는 다른 메서드까지 열리고, prefix로 열면 같은 prefix의 인증 필요 API가 열린다.
     - 하위 경로도 같다. `GET /api/v1/schedules`(모집 중 목록)는 공개이고 `GET /api/v1/schedules/participating`·`/hosted`는 인증이 필요하다. 그래서 `/api/v1/schedules` 정확한 경로 하나만 연다. 일정 상세(`GET /api/v1/schedules/{scheduleId}`)를 열 때 `/api/v1/schedules/*` 패턴을 쓰면 두 목록도 함께 열린다. `SecurityConfigTest`가 두 목록의 401을 단정하므로 그대로 두면 테스트가 깨진다.
     - 경로 변수 패턴(`/api/v1/schedules/{scheduleId}`)은 같은 prefix의 고정 경로(`/participating`·`/hosted`)와도 맞는다. 인증이 필요한 고정 경로를 정확히 지정해 `authenticated()`로 먼저 두고, 그 뒤에 경로 변수 패턴을 `permitAll()`로 연다. 매처는 위에서부터 처음 맞는 것이 적용되므로 순서가 바뀌면 두 목록이 열린다. 순서가 중요하다는 주석을 남긴다. `{scheduleId}` 한 단계 패턴은 하위 경로(`/participants` 등)에 걸리지 않는다.
   - 공개 경로는 API를 만들 때 하나씩 추가한다. 아직 없는 경로를 미리 적어두지 않는다.
@@ -53,8 +53,8 @@ paths:
   - 역할은 토큰에 싣지 않고 **요청마다 DB에서 읽는다.** 토큰이 유효해도 그 어드민이 삭제되지 않았고 상태가 `APPROVED`일 때만 인증을 채우고, 아니면 익명이라 보호 경로는 401 `UNAUTHENTICATED`다. 이용 중지 같은 상태 변경이 access 만료를 기다리지 않고 반영된다.
   - principal이 UUID라 감사 컬럼(`created_by`·`updated_by`)에 adminId 문자열이 남고, 다른 도메인 컨트롤러가 admin을 import하지 않고 받는다.
   - 감사 컬럼 말고 도메인 컬럼에 어드민을 남겨야 하면 컨트롤러가 받은 adminId를 Command로 넘긴다. 예: `AdminPlaceController` → `places.reviewed_by`.
-  - 어드민 공개 경로는 `AdminSecurityConfig`에서 메서드와 정확한 경로로만 연다. 지금은 `POST /api/admin/v1/auth/signup`·`/login`·`/tokens` 셋이다. `DELETE /api/admin/v1/auth/tokens`(로그아웃)는 인증이 필요하다(사용자 재발급·로그아웃과 같은 이유). 선택 인증 어드민 API는 없다.
-  - 어드민 경로는 세 층이다: 공개(위 셋), 인증(승인된 어드민 누구나), **MASTER 전용**(`/api/admin/v1/admins` 아래 중 `GET …/admins/me`를 뺀 전부: 목록·승인·거절·이용 중지·해제). MASTER 전용 경로를 ADMIN이 부르면 403 `MASTER_ONLY`(우리 봉투), 토큰이 없거나 승인 상태가 아니면 401 `UNAUTHENTICATED`다. 역할 검사는 컨트롤러·서비스가 아니라 `AdminSecurityConfig`의 매처가 한다(`.claude/rules/package-structure.md` 보안 체인 절).
+  - 어드민 공개 경로는 `AdminSecurityConfig`에서 메서드와 정확한 경로로만 연다. 지금은 `POST /api/admin/v1/auth/signup`·`/login`·`/tokens`와 `DELETE /api/admin/v1/auth/tokens`(로그아웃) 넷이다. 로그아웃은 사용자 로그아웃과 같은 이유로 공개다(토큰과 쿠키 절, SHI-225). 선택 인증 어드민 API는 없다.
+  - 어드민 경로는 세 층이다: 공개(위 넷), 인증(승인된 어드민 누구나), **MASTER 전용**(`/api/admin/v1/admins` 아래 중 `GET …/admins/me`를 뺀 전부: 목록·승인·거절·이용 중지·해제). MASTER 전용 경로를 ADMIN이 부르면 403 `MASTER_ONLY`(우리 봉투), 토큰이 없거나 승인 상태가 아니면 401 `UNAUTHENTICATED`다. 역할 검사는 컨트롤러·서비스가 아니라 `AdminSecurityConfig`의 매처가 한다(`.claude/rules/package-structure.md` 보안 체인 절).
   - MASTER 전용 API를 더하면 FE 문서(`docs/admin-api-guide.md`)에 MASTER 전용임과 403 `MASTER_ONLY`를 적는다. FE는 `me`의 `role`이 `MASTER`일 때만 메뉴를 그리지만 실제 검사는 BE다.
 - 인증 필터는 공개 경로를 포함해 **자기 보안 체인의 모든 요청**에서 돈다(사용자 필터는 `/api/admin/**`를 뺀 모든 요청, 어드민 필터는 `/api/admin/**`). 필터는 토큰이 있을 때만 해석해 principal을 채우고, 없거나 틀리면 그냥 통과시킨다. 인가 판단은 `authorizeHttpRequests`가, 401 응답 생성은 `AuthenticationEntryPoint`가 한다.
   - 공개 경로에서도 principal이 채워져야 한다. 일정 상세처럼 비로그인도 보지만 보는 사람에 따라 응답이 달라지는 API가 있다(참여자면 "참여 취소", 아니면 "참여하기").
@@ -68,7 +68,8 @@ paths:
   - refresh는 세션마다 Redis에 해시로 보관하고(키는 `.claude/rules/package-structure.md` Redis 절), 그 세션에 저장된 값과 일치해야 재발급한다. 재발급하면 같은 세션의 이전 refresh는 무효가 된다.
 - access와 refresh는 같은 키로 서명한다. **종류는 sid 유무로 가른다.** sid가 있는 토큰은 access로 받지 않고(`INVALID_ACCESS_TOKEN`, 보호 경로는 401), sid가 없는 토큰은 refresh로 받지 않는다(`INVALID_REFRESH_TOKEN`). 14일짜리 refresh를 `Authorization: Bearer`로 보내 access처럼 쓰지 못하게 한다.
 - 세션을 지우는 범위
-  - 로그아웃(`DELETE /api/v1/auth/tokens`)은 인증이 필요하고 refresh 쿠키는 선택이다. 쿠키의 세션이 요청자(principal)의 것일 때만 그 세션 하나를 지운다. 쿠키가 없거나 해석할 수 없거나 다른 사용자의 토큰이면 아무것도 지우지 않고 200 + 쿠키 만료다. 재시도해도 안전하고, 남의 세션을 지울 수 없다. 쿠키 없이 로그아웃하면 서버 세션은 TTL(14일)로 사라진다.
+  - 로그아웃(`DELETE /api/v1/auth/tokens`, 어드민 `DELETE /api/admin/v1/auth/tokens`)은 **access token 없이 동작하는 공개 경로**이고 refresh 쿠키는 선택이다. 누구의 어떤 세션인지는 쿠키만으로 정하고 principal은 쓰지 않는다. 쿠키를 해석해 claims의 (id, sid)에 저장된 해시와 쿠키가 맞을 때(`matches`)만 그 세션 하나를 지운다. 쿠키가 없거나 해석할 수 없거나 해시가 맞지 않으면(회전된 옛 토큰, 이미 끝난 세션) 아무것도 지우지 않고 200 + 쿠키 만료다. 재시도해도 안전하고, 남의 세션도 회전된 옛 토큰으로 지금 세션도 지울 수 없다. 쿠키 없이 로그아웃하면 서버 세션은 TTL(사용자 14일)로 사라진다. 예: `ReissueTokenFacade.logout`, `AdminReissueTokenFacade.logout`.
+    - 인증을 요구하지 않는 이유(SHI-225): 인증이 필요했을 때 access token(30분)이 만료된 채 로그아웃하면 인가에서 401이 나 컨트롤러가 돌지 않았다. 서버 세션도 refresh 쿠키도 남아, 공용 PC에서 다음 사람이 앱을 열면 남은 쿠키로 재발급돼 앞 사람으로 로그인됐다.
   - 탈퇴, 그리고 재발급 때 사용자가 활성이 아닌 경우(탈퇴 이벤트 유실 안전망)는 그 사용자의 세션을 모두 지운다.
 - **refresh token은 HttpOnly 쿠키, access token은 응답 본문**으로 내려준다.
   - 웹 클라이언트는 refresh를 자바스크립트가 읽을 수 없어야 한다. 본문으로 주면 FE가 localStorage에 담게 되고 XSS 한 번에 14일짜리 토큰이 털린다.

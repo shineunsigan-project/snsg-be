@@ -122,23 +122,26 @@ class ReissueTokenFacadeTest {
     class Logout {
 
         @Test
-        @DisplayName("refresh token이 가리키는 그 세션만 지운다")
+        @DisplayName("저장된 값과 맞는 refresh token이면 그 토큰이 가리키는 세션만 지운다")
         void deletesOnlyThatSession() {
             when(tokenPort.parseRefreshToken(REFRESH_TOKEN)).thenReturn(CLAIMS);
+            when(refreshTokenStorePort.matches(USER_ID, SESSION_ID, REFRESH_TOKEN)).thenReturn(true);
 
-            reissueTokenFacade.logout(USER_ID, REFRESH_TOKEN);
+            reissueTokenFacade.logout(REFRESH_TOKEN);
 
+            verify(refreshTokenStorePort).matches(USER_ID, SESSION_ID, REFRESH_TOKEN);
             verify(refreshTokenStorePort).delete(USER_ID, SESSION_ID);
             verify(refreshTokenStorePort, never()).deleteAll(any());
         }
 
         @Test
-        @DisplayName("쿠키가 없거나 비어 있으면 아무것도 지우지 않고 끝낸다")
+        @DisplayName("쿠키가 없거나 비어 있거나 공백이면 아무것도 지우지 않고 끝낸다")
         void doesNothingWithoutCookie() {
-            assertThatCode(() -> reissueTokenFacade.logout(USER_ID, null)).doesNotThrowAnyException();
-            assertThatCode(() -> reissueTokenFacade.logout(USER_ID, "")).doesNotThrowAnyException();
+            assertThatCode(() -> reissueTokenFacade.logout(null)).doesNotThrowAnyException();
+            assertThatCode(() -> reissueTokenFacade.logout("")).doesNotThrowAnyException();
+            assertThatCode(() -> reissueTokenFacade.logout(" ")).doesNotThrowAnyException();
 
-            verifyNoInteractions(refreshTokenStorePort);
+            verifyNoInteractions(tokenPort, refreshTokenStorePort);
         }
 
         @Test
@@ -147,20 +150,21 @@ class ReissueTokenFacadeTest {
             when(tokenPort.parseRefreshToken(REFRESH_TOKEN))
                     .thenThrow(new BusinessException(AuthErrorCode.INVALID_REFRESH_TOKEN));
 
-            assertThatCode(() -> reissueTokenFacade.logout(USER_ID, REFRESH_TOKEN)).doesNotThrowAnyException();
+            assertThatCode(() -> reissueTokenFacade.logout(REFRESH_TOKEN)).doesNotThrowAnyException();
 
             verifyNoInteractions(refreshTokenStorePort);
         }
 
         @Test
-        @DisplayName("다른 사용자의 refresh token이면 남의 세션을 지우지 않는다")
-        void doesNothingWithOtherUsersToken() {
-            when(tokenPort.parseRefreshToken(REFRESH_TOKEN))
-                    .thenReturn(new RefreshTokenClaims(UUID.randomUUID(), SESSION_ID));
+        @DisplayName("해석은 되지만 저장된 값과 맞지 않으면(회전된 옛 토큰·로그아웃된 세션) 아무것도 지우지 않는다")
+        void doesNothingWithMismatchedToken() {
+            when(tokenPort.parseRefreshToken(REFRESH_TOKEN)).thenReturn(CLAIMS);
+            when(refreshTokenStorePort.matches(USER_ID, SESSION_ID, REFRESH_TOKEN)).thenReturn(false);
 
-            assertThatCode(() -> reissueTokenFacade.logout(USER_ID, REFRESH_TOKEN)).doesNotThrowAnyException();
+            assertThatCode(() -> reissueTokenFacade.logout(REFRESH_TOKEN)).doesNotThrowAnyException();
 
-            verifyNoInteractions(refreshTokenStorePort);
+            verify(refreshTokenStorePort, never()).delete(any(), any());
+            verify(refreshTokenStorePort, never()).deleteAll(any());
         }
     }
 }
