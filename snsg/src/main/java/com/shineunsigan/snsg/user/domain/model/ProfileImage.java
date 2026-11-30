@@ -52,6 +52,20 @@ public enum ProfileImage {
                 .orElseThrow(() -> new BusinessException(UserErrorCode.INVALID_PROFILE_IMAGE));
     }
 
+    /**
+     * 공개되는 사진에서 위치(EXIF GPS)·기기 정보 등 메타데이터를 지운다. 디코드·재인코딩 없이 바이트를 옮겨 화질이 그대로다.
+     * JPEG는 EXIF Orientation이 2~8이면 회전 정보만 다시 넣고, PNG는 회전 정보를 남기지 않는다.
+     * 구조가 깨진 파일은 {@link UserErrorCode#INVALID_PROFILE_IMAGE}다.
+     *
+     * @param content {@link #detect}가 이 형식으로 판별한 바이트
+     */
+    public byte[] stripMetadata(byte[] content) {
+        return switch (this) {
+            case PNG -> PngMetadataStripper.strip(content);
+            case JPEG -> JpegMetadataStripper.strip(content);
+        };
+    }
+
     /** 우리 접두사로 시작하는가. 형식이 맞는지는 {@link #isUploadedPath}가 본다. */
     public static boolean hasUploadedPathPrefix(String path) {
         return path != null && path.startsWith(UPLOADED_PATH_PREFIX);

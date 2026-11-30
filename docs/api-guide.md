@@ -56,7 +56,7 @@
 | 401 | `INVALID_SIGNUP_TOKEN` | 가입 세션이 15분을 넘김 | 카카오 로그인부터 다시 |
 | 409 | `DUPLICATED_NICKNAME` | 이미 쓰이는 닉네임(대소문자 무시) | 다른 닉네임 입력 안내 |
 | 400 | `UNDERAGE` | 가입일 기준 만 18세 미만 | 가입할 수 없음을 안내 |
-| 400 | `INVALID_PROFILE_IMAGE` | JPG·PNG가 아니거나 빈 파일. 5MB를 넘는 파일은 이 코드가 아니라 `413 INVALID_REQUEST`로 온다(업로드 크기 한도에서 먼저 걸린다) | 다른 사진 선택 안내 |
+| 400 | `INVALID_PROFILE_IMAGE` | JPG·PNG가 아니거나 빈 파일, 깨진 파일. 5MB를 넘는 파일은 이 코드가 아니라 `413 INVALID_REQUEST`로 온다(업로드 크기 한도에서 먼저 걸린다) | 다른 사진 선택 안내 |
 | 400 | `INVALID_PROFILE_IMAGE_URL` | 가입·프로필 수정 요청의 `profileImageUrl`이 업로드 API가 준 경로가 아니거나, 다른 회원이 쓰고 있는 경로 | FE 버그다. 업로드 응답의 값을 그대로 넣는다 |
 | 404 | `USER_NOT_FOUND` | 토큰의 사용자가 없거나 이미 탈퇴했다(남은 access token으로 호출). 탈퇴 API의 두 번째 요청도 이 코드다 | 로그인 화면으로. 탈퇴 API에서는 탈퇴가 끝난 것으로 본다 |
 
@@ -172,7 +172,8 @@ fetch(url, { credentials: 'include' })   // axios면 withCredentials: true
 **프로필 사진을 바꾸려면** 먼저 `POST /api/v1/auth/signup/profile-image`로 올리고, 받은 경로를 가입 요청의 `profileImageUrl`에 넣는다.
 
 - `multipart/form-data`, 파트 이름은 `image`. `signUpToken` 쿠키가 필요하다.
-- 5MB 이하의 JPG·PNG만 받는다. **형식은 파일 내용으로 판별하므로 확장자만 바꿔 올리면 거부된다.** JPG·PNG가 아니거나 빈 파일이면 400 `INVALID_PROFILE_IMAGE`("JPG, PNG 형식의 사진만 올릴 수 있어요.")다.
+- 5MB 이하의 JPG·PNG만 받는다. **형식은 파일 내용으로 판별하므로 확장자만 바꿔 올리면 거부된다.** JPG·PNG가 아니거나 빈 파일, 깨진 파일이면 400 `INVALID_PROFILE_IMAGE`("JPG, PNG 형식의 사진만 올릴 수 있어요.")다.
+- **위치(GPS)·기기 정보 등 사진의 메타데이터는 저장 전에 지운다.** JPG는 회전 정보(EXIF Orientation이 2~8일 때)만 다시 넣어 세로 사진이 눕지 않게 하고, PNG는 회전 정보를 남기지 않는다. 화질은 바뀌지 않는다. 저장된 사진은 누구나 볼 수 있어서다.
 - **5MB를 넘는 파일은 `400 INVALID_PROFILE_IMAGE`가 아니라 `413 INVALID_REQUEST`로 온다.** 업로드 크기 한도에서 먼저 걸리기 때문이다. 올리기 전에 화면에서 크기를 확인해 막고, 413을 받으면 5MB 이하 사진을 고르라고 안내한다.
 - 응답은 `{ "profileImageUrl": "/images/profiles/<uuid>.png" }`. 도메인이 붙지 않은 경로이므로 화면에 쓸 때 서버 주소를 앞에 붙인다.
   - 개발·운영 서버는 사진 파일을 CDN에 둔다. 서버 주소를 붙인 `/images/profiles/...`를 요청하면 서버가 302로 CDN 주소를 준다. `<img>`는 리다이렉트를 따라가므로 FE가 바꿀 것은 없다. 경로 형식이 틀리면 404다.
@@ -368,13 +369,13 @@ fetch(url, { credentials: 'include' })   // axios면 withCredentials: true
 
 - **부르는 화면**: 프로필 수정 화면(MY-02)에서 사진을 고를 때.
 - **저장만 하고 프로필에는 반영하지 않는다.** 받은 경로를 [저장] 때 `PATCH /api/v1/users/me`의 `profileImageUrl`에 넣어야 반영된다. 저장하지 않고 나가면 그 사진은 쓰이지 않는다.
-- `multipart/form-data`, 파트 이름은 `image`. 파일 규칙(5MB 이하 JPG·PNG, 내용으로 판별)과 5MB 초과가 `413 INVALID_REQUEST`로 오는 점은 가입의 사진 업로드와 같다.
+- `multipart/form-data`, 파트 이름은 `image`. 파일 규칙(5MB 이하 JPG·PNG, 내용으로 판별, 메타데이터 제거)과 5MB 초과가 `413 INVALID_REQUEST`로 오는 점은 가입의 사진 업로드와 같다.
 - 응답은 `{ "profileImageUrl": "/images/profiles/<uuid>.png" }`. 도메인이 붙지 않은 경로다.
 - 오류:
 
   | 상태 | code | 언제 | 화면에서 할 일 |
   | --- | --- | --- | --- |
-  | 400 | `INVALID_PROFILE_IMAGE` | JPG·PNG가 아니거나 빈 파일 | 다른 사진을 고르게 한다 |
+  | 400 | `INVALID_PROFILE_IMAGE` | JPG·PNG가 아니거나 빈 파일, 깨진 파일 | 다른 사진을 고르게 한다 |
   | 500 | `PROFILE_IMAGE_STORE_FAILED` | 서버가 사진을 저장하지 못했다 | 잠시 후 다시 시도하게 한다 |
 
 - 다시 보내면 새 파일로 저장되고 다른 경로가 온다. **마지막에 받은 경로만** 프로필 수정에 넣는다.
