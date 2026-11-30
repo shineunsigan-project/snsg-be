@@ -61,6 +61,7 @@ description: 사용자 지시를 에이전트 파이프라인(spec → implement
 - **두 시점 사이에 병렬 작업이 develop에 먼저 머지된 것을 알았을 때**(예: SHI-203 진행 중 SHI-202 머지): 커밋 뒤에 맞추면 충돌을 풀어도 재검증할 staged diff가 없으므로, 커밋 전에 충돌부터 본다.
   - 확인: 스테이징 상태를 임시 커밋으로 만들고(`git commit-tree $(git write-tree) -p HEAD -m tmp`, 브랜치는 움직이지 않는다) `git merge-tree --write-tree <임시 커밋> origin/develop`으로 충돌 파일을 본다. 작업 트리를 바꾸지 않는다. SHI-203은 여기서 `ScheduleRepositoryImpl` 충돌 1곳을 커밋 전에 찾았다.
   - 충돌이 있으면 멈춰 사용자에게 묻는다. SHI-203에서 사용자가 합의한 방법("그렇게 진행해"): 리뷰 전에 작업 브랜치에 임시 커밋(`git commit`) → `git rebase origin/develop`으로 충돌 해결 → `git reset --soft origin/develop`으로 develop 위 스테이징 상태로 되돌리고 verify를 새로 띄운다(재확인·ecc 리뷰도 그 뒤에 돈다).
+  - 충돌이 없어도 verify 전이면 같은 방법(임시 커밋 → rebase → `git reset --soft origin/develop`)으로 develop 위로 옮긴 뒤 verify를 띄울 수 있다. verify가 최신 develop 위의 diff를 검증하므로, 커밋 직후 `git fetch`에서 develop이 그대로면 rebase와 `cleanTest build` 재실행이 필요 없다. 그 사이 develop이 또 움직였으면 "커밋 직후, PR 전" 절차를 그대로 따른다. SHI-227은 develop에 다른 PR 4개가 먼저 머지된 상태에서 이렇게 옮겨 커밋 뒤 빌드를 생략했다.
 
 ### 마이그레이션 사전 확인 (1단계)
 
