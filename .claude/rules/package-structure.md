@@ -331,17 +331,26 @@ API 형식(커서·size·`nextCursor`)은 `.claude/rules/api.md` 목록 절. 여
 - **로그인 실패 잠금**(`AdminLoginFacade`, `RedisLoginAttemptAdapter`): 같은 아이디로 `admin.login-max-failures`번 연속 실패하면 `admin.login-lock-duration` 동안 잠근다.
   - 아이디는 **입력 문자열 그대로** 묶는다. 계정 존재 여부와 상관없이 센다. 없는 아이디도 똑같이 잠겨 잠금 응답으로 존재가 드러나지 않는다.
   - 아이디 없음과 비밀번호 틀림은 같은 401 `INVALID_ADMIN_CREDENTIALS`다. 아이디가 없어도 **더미 해시와 한 번 대조해** 응답 시간으로도 존재가 드러나지 않게 한다(`BCryptPasswordHashAdapter`가 기동 때 더미 해시를 만든다).
-  - 잠긴 동안은 계정 조회·해시 대조·실패 기록을 하지 않는다. 비밀번호가 맞으면(승인 대기·거절·이용 중지로 403이 나가는 경우도) 횟수를 지운다. 상태(403 `ADMIN_PENDING_APPROVAL`·`ADMIN_REJECTED`·`ADMIN_SUSPENDED`)는 비밀번호가 맞은 뒤에만 알려준다. 정당한 사용자는 원인을 알아야 MASTER에게 문의할 수 있고, 비밀번호를 모르면 존재·상태 어느 것도 알 수 없다.
+  - **시도는 대조 전에 센다**(SHI-227). 흐름은 시도 시작(`LoginAttemptPort.tryStart`) → 조회 → 대조 → 실패면 실패 기록 / 성공이면 횟수 삭제 → 상태 확인 → 발급이다.
+    - 증상: "잠금 확인 → 대조 → 실패 기록"을 따로 돌리던 때, 같은 아이디로 틀린 비밀번호를 동시에 수백 개 보내면 모두 잠금 확인을 통과해 대조까지 갔다. 15분 창의 대조 횟수가 5가 아니라 동시 처리 수만큼이었고, 그중 맞는 비밀번호가 있으면 성공이 방금 걸린 잠금까지 지웠다.
+    - 시도 시작이 잠금 키 확인·횟수 확인·INCR·TTL을 한 번에 원자적으로 하고(Redis 절의 Lua), 이번 시도 번호(1..max)를 준다. 잠겼거나 센 시도가 이미 max면 대조 없이 401 `ADMIN_LOGIN_LOCKED`이고 횟수·TTL을 바꾸지 않는다. 번호가 원자적으로 하나씩만 나가므로 동시 요청이 몇 개든 틀린 비밀번호 대조는 한 잠금 기간에 max번을 넘지 않는다.
+    - 실패는 번호가 max일 때만 잠근다(잠금 키 SET + 횟수 키 DEL). max보다 작은 번호의 실패는 이미 셌으므로 할 일이 없다.
+    - 분산 락으로 "확인 → 대조 → 기록"을 감싸지 않은 이유: BCrypt 대조 동안 락을 잡아 정상 사용자의 동시 로그인까지 줄을 세운다. 번호를 나눠 주면 대조는 병렬 그대로이고 상한만 지킨다.
+  - 잠긴 동안은 계정 조회·해시 대조·실패 기록을 하지 않는다. 비밀번호가 맞으면(승인 대기·거절·이용 중지로 403이 나가는 경우도) **횟수만** 지운다. **잠금은 풀지 않는다.** 순차 요청에서는 잠긴 동안 대조 자체를 하지 않으므로 "잠금이 있는데 성공"은 동시 요청 사이에서만 생긴다. 그 요청은 토큰을 받지만 이미 건 잠금은 끝까지 남긴다(SHI-227 합의).
+  - 맞는 비밀번호도 응답 전까지는 시도 1회로 잡힌다. 처리 중 예외(500)로 끝난 시도는 횟수에 남아, 쌓여 max에 닿으면 잠금 키 없이도 마지막 시도부터 잠금 시간 동안 거부된다. 안전한 쪽(fail-closed)이라 되돌리지 않는다. FE 안내는 `docs/admin-api-guide.md` 로그인 절.
+  - 상태(403 `ADMIN_PENDING_APPROVAL`·`ADMIN_REJECTED`·`ADMIN_SUSPENDED`)는 비밀번호가 맞은 뒤에만 알려준다. 정당한 사용자는 원인을 알아야 MASTER에게 문의할 수 있고, 비밀번호를 모르면 존재·상태 어느 것도 알 수 없다.
 - **비밀번호는 BCrypt 해시로 저장한다**(`PasswordHashPort` ← `infrastructure/crypto/BCryptPasswordHashAdapter`). 해시가 필요한 흐름(가입·로그인)은 facade다. BCrypt는 입력의 앞 72바이트만 쓴다. 가입 규칙은 공백 없는 ASCII 최대 64자라 넘지 않고, 로그인 입력이 UTF-8 72바이트를 넘으면 대조 없이 불일치로 본다(`Admin.isComparablePassword`, 500이 아니라 401). `$2a$`·`$2b$`·`$2y$`(htpasswd, README의 MASTER 절차)를 모두 받는다.
 - MASTER는 API로 만들지 않고 운영자가 DB에 직접 넣는다(절차는 `README.md`). 다른 어드민은 가입 신청(`ADMIN`·`PENDING`) 후 MASTER가 승인·거절하고, 승인된 어드민은 MASTER가 이용 중지·해제한다(SHI-183, 사용자 합의).
 
 ### Redis
 
 - 키는 `용도:식별자` 형태로 쓴다. 식별자가 여럿이면 `:`로 잇는다. 예: `refresh:{userId}:{sessionId}`, `sessions:{userId}`, `signup:{token}`.
-- 도메인끼리 키 접두사가 겹치지 않게 한다. admin은 `admin-`을 붙인다: `admin-refresh:{adminId}:{sessionId}`, `admin-sessions:{adminId}`, `admin-login-fail:{loginId}`(INCR, TTL 잠금 시간), `admin-login-lock:{loginId}`. 잠금 시작(잠금 키 SET + 횟수 키 DEL)과 실패 기록(INCR + EXPIRE)은 MULTI/EXEC로 묶는다.
+- 도메인끼리 키 접두사가 겹치지 않게 한다. admin은 `admin-`을 붙인다: `admin-refresh:{adminId}:{sessionId}`, `admin-sessions:{adminId}`, `admin-login-fail:{loginId}`(시도 횟수 INCR, TTL 잠금 시간), `admin-login-lock:{loginId}`. 시도 시작(잠금 확인 → 횟수 확인 → INCR → PEXPIRE)은 Lua 스크립트, 잠금(잠금 키 SET + 횟수 키 DEL)은 MULTI/EXEC로 묶는다(`RedisLoginAttemptAdapter`).
 - **TTL을 반드시 건다.** 만료를 Redis가 지우므로 정리 작업을 따로 만들지 않는다. 같은 값이 토큰 만료 등 다른 곳에도 쓰이면 **한 설정값에서 가져와** 두 곳이 어긋나지 않게 한다.
   - SET처럼 여러 번 덧붙이는 키는 덧붙일 때마다 TTL을 다시 건다. 예: `sessions:{userId}`는 세션을 저장할 때마다 refresh 만료와 같은 TTL로 늘린다.
   - **여러 키를 함께 만들며 TTL을 걸어야 하면 MULTI/EXEC(`SessionCallback`)로 묶는다.** 명령을 따로 보내면 중간에 실패할 때 TTL 없는 키가 남는다(SADD 뒤 EXPIRE 전). 예: `RedisRefreshTokenStoreAdapter.save`(SET + SADD + EXPIRE).
+  - **읽은 값에 따라 쓸지 말지가 갈리는 원자 연산은 Lua 스크립트(`DefaultRedisScript` + `StringRedisTemplate.execute`)로 한다.** MULTI/EXEC는 명령을 모아 보낼 뿐이라 안에서 읽은 값으로 분기할 수 없다. 읽고 나서 따로 쓰면 그 사이 다른 요청이 끼어든다. TTL도 같은 스크립트 안에서 건다. 예: `RedisLoginAttemptAdapter.TRY_START_SCRIPT`(SHI-227, 잠금 키·횟수를 보고 거부하거나 INCR + PEXPIRE).
+    - 한 스크립트가 여러 키를 다루면 Redis 클러스터에서는 같은 해시 슬롯이어야 한다(CROSSSLOT 오류). 운영 Redis는 단일 노드(`spring.data.redis.host/port`)라 지금은 문제없다. 클러스터로 바꾸면 이 스크립트의 키부터 다시 본다.
   - 지우는 쪽은 중간에 실패해 남는 것이 TTL이 걸린 무해한 값이면 묶지 않는다. 예: 로그아웃의 DEL + SREM(SET에 세션 id만 남아도 지울 대상이 없을 뿐이다), 탈퇴의 SMEMBERS 후 DEL 한 번(그 사이 생긴 세션은 재발급 때 사용자 확인에 막힌다).
 - 토큰처럼 탈취되면 피해가 큰 값은 **원문이 아니라 해시**를 저장한다. 덤프·백업이 유출돼도 복원할 수 없다.
 - 운영 Redis는 `maxmemory-policy`를 `noeviction`(또는 `volatile-ttl`)로 둔다. `allkeys-*`면 TTL이 남아 있어도 임의로 지워져, 가입 세션처럼 진행 중인 데이터가 끊긴다.
