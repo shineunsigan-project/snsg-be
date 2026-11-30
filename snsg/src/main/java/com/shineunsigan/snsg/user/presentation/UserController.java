@@ -103,13 +103,14 @@ public class UserController {
             description = """
                     프로필 수정 화면(MY-02)에서 사진을 고르면 부른다. multipart 파트 이름은 image다.
                     저장만 하고 프로필에는 반영하지 않는다. 돌려받은 경로를 프로필 수정 요청(PATCH /api/v1/users/me)의 profileImageUrl에 넣어 저장해야 반영된다.
-                    5MB 이하의 JPG·PNG만 받는다. 형식은 파일 내용으로 판별하므로 확장자를 바꿔 올려도 거부된다.
+                    5MB 이하의 JPG·PNG만 받는다. 형식은 파일 내용으로 판별하므로 확장자를 바꿔 올려도 거부된다. 깨진 파일도 거부된다.
+                    위치·기기 정보 등 메타데이터는 저장 전에 지운다. JPG는 회전 정보(Orientation 2~8)만 다시 넣고, PNG는 회전 정보를 남기지 않는다.
                     다시 보내면 새 파일로 저장되고 다른 경로를 돌려준다. 마지막에 받은 경로만 프로필 수정에 넣으면 된다.""")
     @ApiResponses({
             @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200",
                     description = "저장 완료. data.profileImageUrl을 프로필 수정 요청에 넣는다"),
             @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400",
-                    description = "INVALID_PROFILE_IMAGE: JPG·PNG가 아니거나 비어 있다. 다른 사진을 고르게 한다"),
+                    description = "INVALID_PROFILE_IMAGE: JPG·PNG가 아니거나 비어 있거나 깨진 파일이다. 다른 사진을 고르게 한다"),
             @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401",
                     description = "UNAUTHENTICATED: 토큰이 없거나 만료·무효. 재발급 후 다시 부르거나 로그인 화면으로 간다"),
             @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "500",
