@@ -6,6 +6,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.Base64;
+import java.util.Set;
 import java.util.UUID;
 
 import org.springframework.beans.factory.annotation.Value;
@@ -38,16 +39,21 @@ import com.shineunsigan.snsg.auth.presentation.dto.response.ProfileImageResponse
 import com.shineunsigan.snsg.auth.presentation.dto.response.SignUpSessionResponse;
 import com.shineunsigan.snsg.auth.presentation.dto.response.TokenResponse;
 import com.shineunsigan.snsg.common.exception.BusinessException;
+import com.shineunsigan.snsg.common.exception.CommonErrorCode;
 import com.shineunsigan.snsg.common.web.ApiResponse;
 
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 
+@Slf4j
 @Tag(name = "인증", description = "소셜 로그인, 가입, 토큰 재발급")
 @RestController
 @RequestMapping("/api/v1/auth")
@@ -56,11 +62,18 @@ public class AuthController {
 
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
     private static final int STATE_BYTES = 32;
+    /** 소셜 동의 화면에서 취소하면 소셜이 보내는 error 값(OAuth 표준). */
+    private static final String SOCIAL_ACCESS_DENIED = "access_denied";
+    /** 콜백 실패 리다이렉트에 그대로 싣는 업무 오류. 그 밖은 INTERNAL_ERROR로 보낸다. */
+    private static final Set<AuthErrorCode> CALLBACK_ERROR_CODES = Set.of(AuthErrorCode.SOCIAL_LOGIN_CANCELED,
+            AuthErrorCode.INVALID_SOCIAL_CODE, AuthErrorCode.UNSUPPORTED_SOCIAL_PROVIDER,
+            AuthErrorCode.SOCIAL_USER_FETCH_FAILED);
 
     private final SocialLoginFacade socialLoginFacade;
     private final CompleteSignUpFacade completeSignUpFacade;
     private final ReissueTokenFacade reissueTokenFacade;
     private final AuthCookieFactory cookieFactory;
+    private final StringToSocialProviderConverter providerConverter;
 
     @Value("${app.frontend-redirect-uri}")
     private String frontendRedirectUri;
@@ -95,25 +108,34 @@ public class AuthController {
                     기존 회원이면 refreshToken 쿠키를, 신규면 signUpToken 쿠키를 심고 프론트엔드로 302 리다이렉트한다.
                     신규는 쿼리로 signUp=true가 붙는다. 토큰은 URL에 담지 않는다.
                     쿼리 state와 oauthState 쿠키가 같을 때만 소셜 인증을 하고, 성공하면 oauthState 쿠키를 지운다.
-                    state가 없거나, 쿠키가 없거나, 둘이 다르면 401 INVALID_OAUTH_STATE다(로그인 CSRF 방지).
-                    로그인을 시작한 브라우저가 아니거나, 다른 탭에서 로그인을 새로 시작한 경우다. 소셜 로그인부터 다시 한다.""")
-    @ApiResponses({
-            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "302",
-                    description = "프론트엔드로 이동. 쿠키가 심어진다", content = @Content),
-            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401",
-                    description = "INVALID_OAUTH_STATE: state가 없거나, oauthState 쿠키가 없거나(10분 지남, 다른 브라우저), 둘이 다르다. "
-                            + "INVALID_SOCIAL_CODE: 인가코드가 틀렸다")})
-    public ResponseEntity<Void> callback(@PathVariable SocialProvider provider, @RequestParam("code") String code,
+                    실패도 JSON이 아니라 프론트엔드로 302 리다이렉트한다. 주소는 {프론트엔드 콜백}?error=<코드>이고 쿠키를 심지 않는다.
+                    - INVALID_OAUTH_STATE: state가 없거나, oauthState 쿠키가 없거나(10분 지남, 다른 브라우저), 둘이 다르다(로그인 CSRF 방지).
+                      로그인을 시작한 브라우저가 아니거나, 다른 탭에서 로그인을 새로 시작한 경우다. 이때는 oauthState 쿠키를 건드리지 않는다.
+                    - SOCIAL_LOGIN_CANCELED: 소셜 동의 화면에서 취소했다.
+                    - INVALID_SOCIAL_CODE: 소셜 인증이 끝나지 않았다(인가 코드가 없거나 틀렸다, 소셜이 오류를 보냈다).
+                    - UNSUPPORTED_SOCIAL_PROVIDER: 이 소셜로는 로그인할 수 없다.
+                    - SOCIAL_USER_FETCH_FAILED: 소셜 사용자 정보를 가져오지 못했다.
+                    - INTERNAL_ERROR: 서버 오류.
+                    state가 맞은 뒤의 실패(INVALID_OAUTH_STATE 밖의 코드)는 oauthState 쿠키를 지운다. 소셜이 보낸 값은 주소에 싣지 않는다.""")
+    @ApiResponses(@io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "302",
+            description = "프론트엔드로 이동. 성공이면 쿠키가 심어지고, 실패면 쿼리로 error=<코드>가 붙는다", content = @Content))
+    public ResponseEntity<Void> callback(
+            @Parameter(schema = @Schema(implementation = SocialProvider.class)) @PathVariable String provider,
+            @RequestParam(value = "code", required = false) String code,
+            @RequestParam(value = "error", required = false) String error,
             @RequestParam(value = "state", required = false) String state,
             @CookieValue(value = AuthCookieFactory.OAUTH_STATE, required = false) String stateCookie) {
-        requireMatchingState(state, stateCookie);
-        SocialAuthResult result = socialLoginFacade.authenticate(provider, code);
-
-        if (result instanceof SocialAuthResult.LoggedIn loggedIn) {
-            return redirectToFrontend(cookieFactory.refreshToken(loggedIn.tokens().refreshToken()), false);
+        if (!isMatchingState(state, stateCookie)) {
+            return redirectToFrontendWithError(AuthErrorCode.INVALID_OAUTH_STATE.name(), false);
         }
-        SocialAuthResult.SignUpRequired signUpRequired = (SocialAuthResult.SignUpRequired) result;
-        return redirectToFrontend(cookieFactory.signUpToken(signUpRequired.signUpToken()), true);
+        try {
+            return redirectToFrontend(authenticate(provider, code, error));
+        } catch (BusinessException exception) {
+            return redirectToFrontendWithError(callbackErrorCode(exception), true);
+        } catch (RuntimeException exception) {
+            log.error("소셜 로그인 콜백에서 처리하지 못한 예외", exception);
+            return redirectToFrontendWithError(CommonErrorCode.INTERNAL_ERROR.name(), true);
+        }
     }
 
     @SecurityRequirements
@@ -221,12 +243,55 @@ public class AuthController {
      * 콜백이 이 브라우저에서 시작한 로그인의 결과인지 본다. 없음·불일치를 한 코드로 묶는다.
      * 비교는 상수 시간이다.
      */
-    private void requireMatchingState(String state, String stateCookie) {
-        if (state == null || state.isBlank() || stateCookie == null || stateCookie.isBlank()
-                || !MessageDigest.isEqual(state.getBytes(StandardCharsets.UTF_8),
-                        stateCookie.getBytes(StandardCharsets.UTF_8))) {
-            throw new BusinessException(AuthErrorCode.INVALID_OAUTH_STATE);
+    private boolean isMatchingState(String state, String stateCookie) {
+        return state != null && !state.isBlank() && stateCookie != null && !stateCookie.isBlank()
+                && MessageDigest.isEqual(state.getBytes(StandardCharsets.UTF_8),
+                        stateCookie.getBytes(StandardCharsets.UTF_8));
+    }
+
+    /**
+     * state가 맞은 뒤 소셜 인증을 한다. 소셜이 보낸 error는 취소(access_denied)인지 가르는 데만 쓴다.
+     */
+    private SocialAuthResult authenticate(String provider, String code, String error) {
+        SocialProvider socialProvider = toSocialProvider(provider);
+        if (error != null) {
+            throw new BusinessException(SOCIAL_ACCESS_DENIED.equals(error)
+                    ? AuthErrorCode.SOCIAL_LOGIN_CANCELED : AuthErrorCode.INVALID_SOCIAL_CODE);
         }
+        if (code == null || code.isBlank()) {
+            throw new BusinessException(AuthErrorCode.INVALID_SOCIAL_CODE);
+        }
+        return socialLoginFacade.authenticate(socialProvider, code);
+    }
+
+    /**
+     * 콜백은 모르는 provider도 리다이렉트로 끝내야 해서 경로 변수를 문자열로 받아 여기서 바꾼다.
+     */
+    private SocialProvider toSocialProvider(String provider) {
+        try {
+            return providerConverter.convert(provider);
+        } catch (IllegalArgumentException exception) {
+            throw new BusinessException(AuthErrorCode.UNSUPPORTED_SOCIAL_PROVIDER);
+        }
+    }
+
+    /**
+     * 리다이렉트 주소에 싣는 값은 고정 목록에서만 고른다. 목록 밖의 업무 오류는 예상하지 못한 것으로 본다.
+     */
+    private String callbackErrorCode(BusinessException exception) {
+        if (exception.getErrorCode() instanceof AuthErrorCode errorCode && CALLBACK_ERROR_CODES.contains(errorCode)) {
+            return errorCode.name();
+        }
+        log.error("소셜 로그인 콜백에서 처리하지 못한 업무 오류", exception);
+        return CommonErrorCode.INTERNAL_ERROR.name();
+    }
+
+    private ResponseEntity<Void> redirectToFrontend(SocialAuthResult result) {
+        if (result instanceof SocialAuthResult.LoggedIn loggedIn) {
+            return redirectToFrontend(cookieFactory.refreshToken(loggedIn.tokens().refreshToken()), false);
+        }
+        SocialAuthResult.SignUpRequired signUpRequired = (SocialAuthResult.SignUpRequired) result;
+        return redirectToFrontend(cookieFactory.signUpToken(signUpRequired.signUpToken()), true);
     }
 
     private ResponseEntity<Void> redirectToFrontend(ResponseCookie cookie, boolean signUp) {
@@ -236,5 +301,17 @@ public class AuthController {
                 .header(HttpHeaders.SET_COOKIE, cookieFactory.expiredOAuthState().toString())
                 .location(URI.create(location))
                 .build();
+    }
+
+    /**
+     * 실패도 FE로 보낸다. state가 맞지 않았으면 쿠키는 다른 로그인 시도의 것일 수 있어 건드리지 않는다.
+     */
+    private ResponseEntity<Void> redirectToFrontendWithError(String errorCode, boolean expireOAuthState) {
+        ResponseEntity.BodyBuilder response = ResponseEntity.status(302)
+                .location(URI.create(frontendRedirectUri + "?error=" + errorCode));
+        if (expireOAuthState) {
+            response.header(HttpHeaders.SET_COOKIE, cookieFactory.expiredOAuthState().toString());
+        }
+        return response.build();
     }
 }

@@ -1014,8 +1014,15 @@ paths:
         기존 회원이면 refreshToken 쿠키를, 신규면 signUpToken 쿠키를 심고 프론트엔드로 302 리다이렉트한다.
         신규는 쿼리로 signUp=true가 붙는다. 토큰은 URL에 담지 않는다.
         쿼리 state와 oauthState 쿠키가 같을 때만 소셜 인증을 하고, 성공하면 oauthState 쿠키를 지운다.
-        state가 없거나, 쿠키가 없거나, 둘이 다르면 401 INVALID_OAUTH_STATE다(로그인 CSRF 방지).
-        로그인을 시작한 브라우저가 아니거나, 다른 탭에서 로그인을 새로 시작한 경우다. 소셜 로그인부터 다시 한다.
+        실패도 JSON이 아니라 프론트엔드로 302 리다이렉트한다. 주소는 {프론트엔드 콜백}?error=<코드>이고 쿠키를 심지 않는다.
+        - INVALID_OAUTH_STATE: state가 없거나, oauthState 쿠키가 없거나(10분 지남, 다른 브라우저), 둘이 다르다(로그인 CSRF 방지).
+          로그인을 시작한 브라우저가 아니거나, 다른 탭에서 로그인을 새로 시작한 경우다. 이때는 oauthState 쿠키를 건드리지 않는다.
+        - SOCIAL_LOGIN_CANCELED: 소셜 동의 화면에서 취소했다.
+        - INVALID_SOCIAL_CODE: 소셜 인증이 끝나지 않았다(인가 코드가 없거나 틀렸다, 소셜이 오류를 보냈다).
+        - UNSUPPORTED_SOCIAL_PROVIDER: 이 소셜로는 로그인할 수 없다.
+        - SOCIAL_USER_FETCH_FAILED: 소셜 사용자 정보를 가져오지 못했다.
+        - INTERNAL_ERROR: 서버 오류.
+        state가 맞은 뒤의 실패(INVALID_OAUTH_STATE 밖의 코드)는 oauthState 쿠키를 지운다. 소셜이 보낸 값은 주소에 싣지 않는다.
       operationId: callback
       parameters:
       - name: provider
@@ -1029,7 +1036,12 @@ paths:
           - APPLE
       - name: code
         in: query
-        required: true
+        required: false
+        schema:
+          type: string
+      - name: error
+        in: query
+        required: false
         schema:
           type: string
       - name: state
@@ -1044,10 +1056,7 @@ paths:
           type: string
       responses:
         "302":
-          description: 프론트엔드로 이동. 쿠키가 심어진다
-        "401":
-          description: "INVALID_OAUTH_STATE: state가 없거나, oauthState 쿠키가 없거나(10분 지남\
-            , 다른 브라우저), 둘이 다르다. INVALID_SOCIAL_CODE: 인가코드가 틀렸다"
+          description: "프론트엔드로 이동. 성공이면 쿠키가 심어지고, 실패면 쿼리로 error=<코드>가 붙는다"
       security: []
   /api/v1/auth/{provider}/authorize:
     get:

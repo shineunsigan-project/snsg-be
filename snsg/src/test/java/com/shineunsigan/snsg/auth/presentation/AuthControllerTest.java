@@ -165,27 +165,27 @@ class AuthControllerTest {
     }
 
     @Test
-    @DisplayName("state 쿼리와 쿠키가 모두 없는 콜백은 401 INVALID_OAUTH_STATE이고 소셜 인증을 하지 않는다(로그인 CSRF)")
+    @DisplayName("state 쿼리와 쿠키가 모두 없는 콜백은 INVALID_OAUTH_STATE로 FE에 리다이렉트하고 소셜 인증을 하지 않는다(로그인 CSRF)")
     void callbackWithoutStateIsRejected() throws Exception {
         expectInvalidOAuthState(get("/api/v1/auth/kakao/callback").param("code", "code"));
     }
 
     @Test
-    @DisplayName("state 쿠키만 있고 쿼리 state가 없으면 401 INVALID_OAUTH_STATE")
+    @DisplayName("state 쿠키만 있고 쿼리 state가 없으면 INVALID_OAUTH_STATE로 FE에 리다이렉트")
     void callbackWithoutStateQueryIsRejected() throws Exception {
         expectInvalidOAuthState(get("/api/v1/auth/kakao/callback").param("code", "code")
                 .cookie(new Cookie(AuthCookieFactory.OAUTH_STATE, STATE)));
     }
 
     @Test
-    @DisplayName("쿼리 state만 있고 state 쿠키가 없으면 401 INVALID_OAUTH_STATE")
+    @DisplayName("쿼리 state만 있고 state 쿠키가 없으면 INVALID_OAUTH_STATE로 FE에 리다이렉트")
     void callbackWithoutStateCookieIsRejected() throws Exception {
         expectInvalidOAuthState(get("/api/v1/auth/kakao/callback").param("code", "code")
                 .param("state", STATE));
     }
 
     @Test
-    @DisplayName("쿼리 state와 state 쿠키가 다르면 401 INVALID_OAUTH_STATE")
+    @DisplayName("쿼리 state와 state 쿠키가 다르면 INVALID_OAUTH_STATE로 FE에 리다이렉트")
     void callbackWithMismatchedStateIsRejected() throws Exception {
         expectInvalidOAuthState(get("/api/v1/auth/kakao/callback").param("code", "code")
                 .param("state", "attacker-state")
@@ -200,12 +200,111 @@ class AuthControllerTest {
                 .thenReturn(new SocialAuthResult.LoggedIn(new TokenResult("access", REFRESH_TOKEN)));
 
         mockMvc.perform(request)
-                .andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.code").value("INVALID_OAUTH_STATE"))
+                .andExpect(status().isFound())
+                .andExpect(header().string("Location", "http://localhost:3000/auth/callback?error=INVALID_OAUTH_STATE"))
+                .andExpect(cookie().doesNotExist(AuthCookieFactory.OAUTH_STATE))
                 .andExpect(cookie().doesNotExist(AuthCookieFactory.REFRESH_TOKEN))
                 .andExpect(cookie().doesNotExist(AuthCookieFactory.SIGN_UP_TOKEN));
 
         verify(socialLoginFacade, never()).authenticate(any(), any());
+    }
+
+    @Test
+    @DisplayName("state가 맞지 않으면 소셜이 취소를 알려와도 INVALID_OAUTH_STATE다. state 대조가 먼저다")
+    void callbackCanceledWithMismatchedStateIsRejected() throws Exception {
+        expectInvalidOAuthState(get("/api/v1/auth/kakao/callback").param("error", "access_denied")
+                .param("state", "attacker-state")
+                .cookie(new Cookie(AuthCookieFactory.OAUTH_STATE, STATE)));
+    }
+
+    @Test
+    @DisplayName("동의 화면에서 취소하면 SOCIAL_LOGIN_CANCELED로 프론트엔드에 보낸다. 소셜이 보낸 문구는 싣지 않는다")
+    void callbackCanceledRedirectsToFrontend() throws Exception {
+        expectCallbackFailure(withMatchingState(get("/api/v1/auth/kakao/callback")
+                .param("error", "access_denied")
+                .param("error_description", "<script>alert(1)</script>")), "SOCIAL_LOGIN_CANCELED");
+
+        verify(socialLoginFacade, never()).authenticate(any(), any());
+    }
+
+    @Test
+    @DisplayName("취소가 아닌 소셜 오류는 INVALID_SOCIAL_CODE로 보낸다. 소셜이 보낸 error 값은 싣지 않는다")
+    void callbackWithSocialErrorRedirectsToFrontend() throws Exception {
+        expectCallbackFailure(withMatchingState(get("/api/v1/auth/kakao/callback")
+                .param("error", "evil\">")), "INVALID_SOCIAL_CODE");
+
+        verify(socialLoginFacade, never()).authenticate(any(), any());
+    }
+
+    @Test
+    @DisplayName("인가 코드가 없으면 INVALID_SOCIAL_CODE로 보낸다")
+    void callbackWithoutCodeRedirectsToFrontend() throws Exception {
+        expectCallbackFailure(withMatchingState(get("/api/v1/auth/kakao/callback")), "INVALID_SOCIAL_CODE");
+
+        verify(socialLoginFacade, never()).authenticate(any(), any());
+    }
+
+    @Test
+    @DisplayName("인가 코드 교환에 실패하면 INVALID_SOCIAL_CODE로 보낸다")
+    void callbackWithInvalidCodeRedirectsToFrontend() throws Exception {
+        when(socialLoginFacade.authenticate(SocialProvider.KAKAO, "code"))
+                .thenThrow(new BusinessException(AuthErrorCode.INVALID_SOCIAL_CODE));
+
+        expectCallbackFailure(callbackWithMatchingState(), "INVALID_SOCIAL_CODE");
+    }
+
+    @Test
+    @DisplayName("소셜 사용자 정보 조회에 실패하면 SOCIAL_USER_FETCH_FAILED로 보낸다")
+    void callbackWithUserFetchFailureRedirectsToFrontend() throws Exception {
+        when(socialLoginFacade.authenticate(SocialProvider.KAKAO, "code"))
+                .thenThrow(new BusinessException(AuthErrorCode.SOCIAL_USER_FETCH_FAILED));
+
+        expectCallbackFailure(callbackWithMatchingState(), "SOCIAL_USER_FETCH_FAILED");
+    }
+
+    @Test
+    @DisplayName("어댑터가 없는 소셜이면 UNSUPPORTED_SOCIAL_PROVIDER로 보낸다")
+    void callbackForUnsupportedProviderRedirectsToFrontend() throws Exception {
+        when(socialLoginFacade.authenticate(SocialProvider.NAVER, "code"))
+                .thenThrow(new BusinessException(AuthErrorCode.UNSUPPORTED_SOCIAL_PROVIDER));
+
+        expectCallbackFailure(withMatchingState(get("/api/v1/auth/naver/callback").param("code", "code")),
+                "UNSUPPORTED_SOCIAL_PROVIDER");
+    }
+
+    @Test
+    @DisplayName("모르는 소셜이면 UNSUPPORTED_SOCIAL_PROVIDER로 보내고 소셜 인증을 하지 않는다")
+    void callbackForUnknownProviderRedirectsToFrontend() throws Exception {
+        expectCallbackFailure(withMatchingState(get("/api/v1/auth/google/callback").param("code", "code")),
+                "UNSUPPORTED_SOCIAL_PROVIDER");
+
+        verify(socialLoginFacade, never()).authenticate(any(), any());
+    }
+
+    @Test
+    @DisplayName("예상하지 못한 예외는 INTERNAL_ERROR로 보낸다")
+    void callbackWithUnexpectedFailureRedirectsToFrontend() throws Exception {
+        when(socialLoginFacade.authenticate(SocialProvider.KAKAO, "code"))
+                .thenThrow(new RuntimeException("redis down"));
+
+        expectCallbackFailure(callbackWithMatchingState(), "INTERNAL_ERROR");
+    }
+
+    private MockHttpServletRequestBuilder withMatchingState(MockHttpServletRequestBuilder request) {
+        return request.param("state", STATE)
+                .cookie(new Cookie(AuthCookieFactory.OAUTH_STATE, STATE));
+    }
+
+    /**
+     * state가 맞은 뒤의 실패. 그 state의 로그인 시도는 끝났으므로 state 쿠키를 지운다.
+     */
+    private void expectCallbackFailure(MockHttpServletRequestBuilder request, String errorCode) throws Exception {
+        mockMvc.perform(request)
+                .andExpect(status().isFound())
+                .andExpect(header().string("Location", "http://localhost:3000/auth/callback?error=" + errorCode))
+                .andExpect(cookie().doesNotExist(AuthCookieFactory.REFRESH_TOKEN))
+                .andExpect(cookie().doesNotExist(AuthCookieFactory.SIGN_UP_TOKEN))
+                .andExpect(cookie().maxAge(AuthCookieFactory.OAUTH_STATE, 0));
     }
 
     @Test
