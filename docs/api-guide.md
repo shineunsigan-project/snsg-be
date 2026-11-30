@@ -54,13 +54,13 @@
 | --- | --- | --- | --- |
 | 401 | `INVALID_REFRESH_TOKEN` | refresh가 만료·무효. 14일 동안 재발급이 없었거나, 이 기기에서 로그아웃했거나, 탈퇴했거나, 같은 기기에서 재발급이 겹침 | 로그인 화면으로 |
 | 401 | `INVALID_SIGNUP_TOKEN` | 가입 세션이 15분을 넘김 | 카카오 로그인부터 다시 |
-| 401 | `INVALID_SOCIAL_CODE` | 인가코드가 만료·위조됨 | 카카오 로그인부터 다시 |
-| 401 | `INVALID_OAUTH_STATE` | 카카오 콜백의 `state`가 없거나, 로그인 시작 때 심은 `oauthState` 쿠키가 없거나(다른 브라우저에서 끝냈거나 10분이 지남), 둘이 다름(다른 탭에서 로그인을 새로 시작함) | 카카오 로그인부터 다시 |
 | 409 | `DUPLICATED_NICKNAME` | 이미 쓰이는 닉네임(대소문자 무시) | 다른 닉네임 입력 안내 |
 | 400 | `UNDERAGE` | 가입일 기준 만 18세 미만 | 가입할 수 없음을 안내 |
 | 400 | `INVALID_PROFILE_IMAGE` | JPG·PNG가 아니거나 빈 파일. 5MB를 넘는 파일은 이 코드가 아니라 `413 INVALID_REQUEST`로 온다(업로드 크기 한도에서 먼저 걸린다) | 다른 사진 선택 안내 |
 | 400 | `INVALID_PROFILE_IMAGE_URL` | 가입·프로필 수정 요청의 `profileImageUrl`이 업로드 API가 준 경로가 아니거나, 다른 회원이 쓰고 있는 경로 | FE 버그다. 업로드 응답의 값을 그대로 넣는다 |
 | 404 | `USER_NOT_FOUND` | 토큰의 사용자가 없거나 이미 탈퇴했다(남은 access token으로 호출). 탈퇴 API의 두 번째 요청도 이 코드다 | 로그인 화면으로. 탈퇴 API에서는 탈퇴가 끝난 것으로 본다 |
+
+카카오 로그인 콜백의 실패는 JSON이 아니라 프론트엔드 주소의 `error` 쿼리로 온다. 코드는 아래 [로그인 흐름](#로그인-흐름)의 "로그인이 실패했을 때"에 있다.
 
 엔드포인트마다 추가로 나는 에러는 `openapi.yaml`의 응답 코드별 설명에 있다.
 
@@ -98,6 +98,7 @@ fetch(url, { credentials: 'include' })   // axios면 withCredentials: true
 3. 카카오 인증이 끝나면 서버가 처리하고 프론트엔드로 돌려보낸다
    {FE_URL}/auth/callback            기존 회원 (refreshToken 쿠키가 심어져 있음)
    {FE_URL}/auth/callback?signUp=true  신규 (signUpToken 쿠키가 심어져 있음)
+   {FE_URL}/auth/callback?error=<코드>  실패 (로그인 쿠키 없음. 아래 "로그인이 실패했을 때")
 
 4-A. 기존 회원: POST /api/v1/auth/tokens 로 access token을 받고 메인으로
 4-B. 신규: 프로필 완성 화면 → POST /api/v1/auth/signup
@@ -107,9 +108,24 @@ fetch(url, { credentials: 'include' })   // axios면 withCredentials: true
 
 **로그인은 시작한 브라우저에서 끝나야 한다.** 1번에서 서버가 난수 `state`를 카카오 주소에 싣고 같은 값을 `oauthState` 쿠키(HttpOnly, 10분)로 심는다. 3번에서 카카오가 돌려준 `state`와 쿠키가 같을 때만 로그인시킨다. 남이 만든 콜백 링크를 열어 남의 계정으로 로그인되는 공격(로그인 CSRF)을 막기 위해서다.
 
-- 다르면 3번이 프론트엔드로 돌아가지 않고 401 `INVALID_OAUTH_STATE`(JSON)로 끝난다. `INVALID_SOCIAL_CODE`와 같은 방식이다.
+- 다르면 3번이 `{FE_URL}/auth/callback?error=INVALID_OAUTH_STATE`로 돌아간다.
 - 여러 탭에서 동시에 로그인을 시작하면 나중에 시작한 탭의 `state`가 쿠키를 덮어써, **먼저 시작한 탭은 실패한다.** 나중 탭은 성공한다.
 - **FE 코드는 바뀌지 않는다.** 지금처럼 `location.href`로 이동하면 쿠키는 브라우저가 알아서 주고받는다.
+
+#### 로그인이 실패했을 때
+
+3번이 실패하면 서버는 JSON을 보여주지 않고 `{FE_URL}/auth/callback?error=<코드>`로 돌려보낸다. 로그인 쿠키(refreshToken·signUpToken)는 심지 않는다. `INVALID_OAUTH_STATE`가 아니면 oauthState 쿠키를 지우는 Set-Cookie만 함께 온다. `/auth/callback` 화면은 `error`가 있으면 실패, 없으면 지금처럼 `signUp`으로 나눈다. `error` 값은 아래 여섯 가지뿐이다.
+
+| `error` | 뜻 | 화면에서 할 일 |
+| --- | --- | --- |
+| `SOCIAL_LOGIN_CANCELED` | 카카오 동의 화면에서 사용자가 취소했다 | 오류 문구 없이 로그인 화면으로 |
+| `INVALID_OAUTH_STATE` | 카카오 콜백의 `state`가 없거나, 로그인 시작 때 심은 `oauthState` 쿠키가 없거나(다른 브라우저에서 끝냈거나 10분이 지남), 둘이 다름(다른 탭에서 로그인을 새로 시작함) | 실패 안내 후 카카오 로그인부터 다시 |
+| `INVALID_SOCIAL_CODE` | 카카오 인증이 끝나지 않았다. 인가코드가 없거나 만료·위조됐거나, 카카오가 취소 밖의 오류를 보냈다 | 실패 안내 후 카카오 로그인부터 다시 |
+| `UNSUPPORTED_SOCIAL_PROVIDER` | 지원하지 않는 소셜이다(지금은 카카오만 된다) | 실패 안내 후 로그인 화면으로 |
+| `SOCIAL_USER_FETCH_FAILED` | 카카오에서 사용자 정보를 가져오지 못했다 | 잠시 후 다시 시도 안내 |
+| `INTERNAL_ERROR` | 서버 오류 | 잠시 후 다시 시도 안내 |
+
+- 카카오가 보낸 문구(`error_description` 등)는 주소에 싣지 않는다. 화면 문구는 FE가 코드로 정한다.
 
 ### 401을 받았을 때
 

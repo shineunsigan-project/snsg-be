@@ -50,7 +50,8 @@ public class AuthCookieFactory {
     }
 
     /**
-     * 콜백 성공 시 state 쿠키를 지운다. 같은 이름·경로·SameSite로 수명 0짜리를 덮어쓴다.
+     * state가 맞은 뒤의 콜백 응답(성공·실패 모두)에서 state 쿠키를 지운다. state가 맞지 않으면 다른 로그인 시도의 쿠키일 수 있어 쓰지 않는다.
+     * 같은 이름·경로·SameSite로 수명 0짜리를 덮어쓴다.
      */
     public ResponseCookie expiredOAuthState() {
         return oauthStateCookie("", Duration.ZERO);

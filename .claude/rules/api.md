@@ -79,7 +79,12 @@ paths:
   - **콜백은 OAuth `state`를 시작한 브라우저의 쿠키와 대조한 뒤에만 인가코드를 교환한다**(로그인 CSRF 방지, SHI-205). 없으면 남이 자기 인가코드로 만든 콜백 링크를 피해자가 열 때 피해자 브라우저에 남의 계정 쿠키가 심어진다.
     - state는 Redis에 두지 않고 쿠키(`oauthState`)에만 둔다. 서버 저장만으로는 공격자가 자기 브라우저로 유효한 state를 받아 링크에 실을 수 있어 막지 못한다.
     - `authorize`가 요청마다 난수(`SecureRandom` 32바이트)를 소셜 주소의 `state`와 쿠키에 함께 싣는다. 쿠키는 HttpOnly·Secure·`SameSite=Lax`·`Path=/api/v1/auth`·10분이다. 콜백은 소셜이 보내는 최상위 GET 이동이라 Lax로 충분해 토큰 쿠키(`None`)보다 좁혔다(`AuthCookieFactory.oauthState`).
-    - 대조는 상수 시간(`MessageDigest.isEqual`)이고, state 없음·쿠키 없음·불일치는 한 코드 401 `INVALID_OAUTH_STATE`다(`AuthController.requireMatchingState`). 기존 콜백 오류(`INVALID_SOCIAL_CODE`)처럼 FE로 리다이렉트하지 않고 JSON으로 끝난다. 성공(302)에서만 state 쿠키를 지우고 실패에서는 두어 수명으로 사라지게 한다.
+    - 대조는 상수 시간(`MessageDigest.isEqual`)이고 콜백에서 다른 어떤 판정(취소·provider·code)보다 먼저 한다. state 없음·쿠키 없음·불일치는 한 코드 `INVALID_OAUTH_STATE`다(`AuthController.isMatchingState`).
+  - **콜백의 실패는 JSON이 아니라 FE로 302 리다이렉트한다**(SHI-224). 콜백은 소셜이 보내는 최상위 이동이라 JSON으로 끝나면 사용자가 API 주소에 멈춰 앱으로 돌아갈 수 없다. 주소는 `{app.frontend-redirect-uri}?error=<코드>`이고 로그인 쿠키(refreshToken·signUpToken)를 심지 않는다. FE 계약은 `docs/api-guide.md` "로그인이 실패했을 때".
+    - `error` 값은 고정 목록에서만 고른다: `SOCIAL_LOGIN_CANCELED`(소셜이 `error=access_denied`를 보냄), `INVALID_OAUTH_STATE`, `INVALID_SOCIAL_CODE`(`code` 없음, `access_denied` 밖의 `error` 포함), `UNSUPPORTED_SOCIAL_PROVIDER`(모르는 provider 문자열 포함), `SOCIAL_USER_FETCH_FAILED`, `INTERNAL_ERROR`(목록 밖 업무 오류와 예상하지 못한 예외, 스택을 error 로그로 남긴다). 소셜이 보낸 `error`·`error_description` 등 요청 값은 Location에 싣지 않는다(반사 금지). `error`는 `access_denied`인지 비교하는 데만 쓴다.
+    - 모르는 provider도 리다이렉트로 끝내야 해서 콜백만 경로 변수를 `String`으로 받아 `StringToSocialProviderConverter`를 직접 부른다. `authorize`의 실패는 그대로 JSON이다(SHI-224 범위 밖).
+    - 콜백 전용 처리는 컨트롤러 메서드 안의 try/catch로 한다. `AuthController`에 `@ExceptionHandler`를 두면 같은 컨트롤러의 가입·재발급 등 다른 API의 JSON 응답까지 바뀌고, `GlobalExceptionHandler`를 고치면 전역 JSON 계약이 흔들린다.
+    - state 쿠키: state가 맞은 뒤의 응답(성공과 위 실패 모두)은 `AuthCookieFactory.expiredOAuthState`로 지운다. 그 시도는 끝났고 다시 하려면 `authorize`가 새 state를 심는다. **`INVALID_OAUTH_STATE`면 건드리지 않는다.** 쿠키는 다른 탭에서 진행 중인 로그인의 것일 수 있어, 지우면 엉뚱한 콜백 링크 하나로 진행 중인 로그인을 끊을 수 있다.
 - 어드민 토큰은 위 규칙(subject만, sid로 종류 구분, 세션별 해시 보관·회전, 검증 실패 한 코드 `INVALID_ADMIN_REFRESH_TOKEN`)을 그대로 따르고 다음이 다르다.
   - 서명 키가 따로다(`ADMIN_JWT_SECRET`, `JWT_SECRET`과 다른 값). 한쪽 토큰은 다른 쪽에서 서명 검증부터 실패한다.
   - 쿠키는 `adminRefreshToken`, `Path=/api/admin/v1/auth`(`AdminCookieFactory`). 사용자 쿠키와 이름·경로가 다르다.
