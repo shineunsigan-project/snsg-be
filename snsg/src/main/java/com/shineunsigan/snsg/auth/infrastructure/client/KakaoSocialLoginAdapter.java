@@ -30,8 +30,8 @@ public class KakaoSocialLoginAdapter implements SocialLoginPort {
     private final RestClient restClient;
     private final OAuthProperties.Provider kakao;
 
-    public KakaoSocialLoginAdapter(RestClient.Builder restClientBuilder, OAuthProperties oAuthProperties) {
-        this.restClient = restClientBuilder.build();
+    public KakaoSocialLoginAdapter(RestClient kakaoRestClient, OAuthProperties oAuthProperties) {
+        this.restClient = kakaoRestClient;
         this.kakao = oAuthProperties.kakao().toProvider();
     }
 

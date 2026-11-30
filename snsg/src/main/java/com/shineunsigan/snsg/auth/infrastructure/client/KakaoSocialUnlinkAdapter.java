@@ -23,8 +23,8 @@ public class KakaoSocialUnlinkAdapter implements SocialUnlinkPort {
     private final RestClient restClient;
     private final String adminKey;
 
-    public KakaoSocialUnlinkAdapter(RestClient.Builder restClientBuilder, OAuthProperties oAuthProperties) {
-        this.restClient = restClientBuilder.build();
+    public KakaoSocialUnlinkAdapter(RestClient kakaoRestClient, OAuthProperties oAuthProperties) {
+        this.restClient = kakaoRestClient;
         this.adminKey = oAuthProperties.kakao().adminKey();
     }
 

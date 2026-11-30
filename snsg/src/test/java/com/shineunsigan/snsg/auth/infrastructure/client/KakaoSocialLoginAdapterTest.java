@@ -5,8 +5,12 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.content;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withException;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withServerError;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
+
+import java.net.SocketTimeoutException;
+import java.time.Duration;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -35,8 +39,9 @@ class KakaoSocialLoginAdapterTest {
     void setUp() {
         RestClient.Builder builder = RestClient.builder();
         server = MockRestServiceServer.bindTo(builder).build();
-        adapter = new KakaoSocialLoginAdapter(builder, new OAuthProperties(
-                new OAuthProperties.Kakao("client-id", "client-secret", "http://localhost:8080/callback", "admin-key"),
+        adapter = new KakaoSocialLoginAdapter(builder.build(), new OAuthProperties(
+                new OAuthProperties.Kakao("client-id", "client-secret", "http://localhost:8080/callback", "admin-key",
+                        Duration.ofSeconds(2), Duration.ofSeconds(5)),
                 null));
     }
 
@@ -119,6 +124,32 @@ class KakaoSocialLoginAdapterTest {
                 .isInstanceOf(BusinessException.class)
                 .extracting(exception -> ((BusinessException) exception).getErrorCode())
                 .isEqualTo(AuthErrorCode.INVALID_SOCIAL_CODE);
+    }
+
+    @Test
+    @DisplayName("토큰 교환이 시간 초과면 INVALID_SOCIAL_CODE")
+    void tokenExchangeTimeout() {
+        server.expect(requestTo(TOKEN_URL))
+                .andRespond(withException(new SocketTimeoutException("Read timed out")));
+
+        assertThatThrownBy(() -> adapter.fetchUser("auth-code"))
+                .isInstanceOf(BusinessException.class)
+                .extracting(exception -> ((BusinessException) exception).getErrorCode())
+                .isEqualTo(AuthErrorCode.INVALID_SOCIAL_CODE);
+    }
+
+    @Test
+    @DisplayName("사용자 조회가 시간 초과면 SOCIAL_USER_FETCH_FAILED")
+    void userFetchTimeout() {
+        server.expect(requestTo(TOKEN_URL))
+                .andRespond(withSuccess("{\"access_token\":\"kakao-access-token\"}", MediaType.APPLICATION_JSON));
+        server.expect(requestTo(USER_URL))
+                .andRespond(withException(new SocketTimeoutException("Read timed out")));
+
+        assertThatThrownBy(() -> adapter.fetchUser("auth-code"))
+                .isInstanceOf(BusinessException.class)
+                .extracting(exception -> ((BusinessException) exception).getErrorCode())
+                .isEqualTo(AuthErrorCode.SOCIAL_USER_FETCH_FAILED);
     }
 
     @Test
